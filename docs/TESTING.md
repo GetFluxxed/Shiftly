@@ -123,6 +123,16 @@ idempotency, overlap/duplicate, accuracy and recovery criteria live in the
 The stock and production tests prove their implemented rules, not physical usage
 measurement or forecast accuracy.
 
+The owner stock reset has focused service/API and rendered coverage in
+`tests/inventory_services/test_stock_reset.py` and `test_rendered_stock_reset.py`.
+These cover exact owner access, store isolation, zero-only immutable movements,
+stale previews, open-count blocking, concurrent/uncertain retries, cancellation,
+role visibility, store changes, and preservation of original count evidence.
+The 2026-10-29 local check also restored a real PostgreSQL custom archive into a
+separate disposable database and verified the reset movement, balance, original
+count metadata and migration 030 constraint. Physical-device acceptance and hosted
+deployment remain separate gates.
+
 ## Dependency locks
 
 Use a fresh virtual environment; a developer's global package set is not the

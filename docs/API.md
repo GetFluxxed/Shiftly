@@ -198,6 +198,8 @@ All routes are under `/api/mobile/inventory`. Rules are in [INVENTORY.md](INVENT
 | POST `/shelves/{id}/products/{productId}` | `configuration.manage` | Assign/remove (`active`, shelf `version`) |
 | GET `/count-status` | view | Open-count dashboard |
 | GET `/stock`, `/stock/{productId}` | view | Current balances (`q`, `shelf`, `after`); product location and count detail |
+| GET `/stock/reset-preview` | Owner | Selected-store reset scope (`storeId`, `stockFingerprint`, `productCount`, `nonzeroProducts`, `openCountId`) |
+| POST `/stock/reset` | Owner | Set existing balances to zero (`stockFingerprint`, `confirmed: true`, `requestId`, `expectedStoreId`); returns `storeId`, `resetId`, `resetProducts`, `changedProducts` |
 | GET/POST `/counts` | view / `counts.submit` | Count history; start the store's count (`businessDate`) |
 | GET `/counts/{id}`, `/counts/{id}/lines`, `/counts/{id}/lines/{lineId}` | view | Count detail; lines (`q`, `shelf`, `missing`, `after`) |
 | POST `/counts/{id}/lines/{lineId}` | `counts.submit` | Save a line entry (`entry`, `version`) |

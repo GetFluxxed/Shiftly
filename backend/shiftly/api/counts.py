@@ -17,6 +17,16 @@ async def stock(request: Request, context: AppContext = Depends(get_app_context)
                           query=request.query_params.get('q',''),after=request.query_params.get('after'),shelf=request.query_params.get('shelf',''))
 
 
+@router.get('/stock/reset-preview')
+async def reset_preview(request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.reset_preview)
+
+
+@router.post('/stock/reset')
+async def reset_stock(request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.reset_stock)
+
+
 @router.get('/stock/{product_id}')
 async def stock_detail(product_id: str, request: Request, context: AppContext = Depends(get_app_context)):
     return await dispatch(request,context,context.services.counts.stock_detail,product_id,after=request.query_params.get('after'))

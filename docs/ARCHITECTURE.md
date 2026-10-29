@@ -141,6 +141,7 @@ provider transport now lives in `runtime/provider.py`, durable jobs in
 | 2026-10-02 | Canonical stock units stay `each`/`g`/`kg`; package labels may use pounds; volume needs an explicit net weight. |
 | 2026-10-11 | [ENGINEERING.md](../ENGINEERING.md) adopted. Provider/job implementation moved out of the legacy facade. `psycopg-pool` remains the only runtime pool dependency. |
 | 2026-10-29 | Extend the existing inventory return trail across native feature routes. One bounded, allowlisted navigation boundary preserves immediate origins across hidden tabs; restoration rechecks each parent against current access. Page Back controls and native Back share callbacks, while completed flows can select a canonical return parent. |
+| 2026-10-29 | The temporary owner inventory reset zeros selected-store balances through explicit immutable `reset` movements. It preserves configuration and physical-count evidence, rejects open counts and stale previews, shares the stock transaction lock, and prevents pre-reset production reversals. Retiring the action must preserve its historical movement kind. |
 
 ## Failure and release boundaries
 

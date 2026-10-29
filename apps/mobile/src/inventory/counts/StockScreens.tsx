@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Body, Button, Card, EmptyState, Heading, Loading, Notice, layout } from '@/src/ui/components';
@@ -10,15 +10,19 @@ import { InventoryItem, InventoryList } from '../InventoryItem';
 import { InventoryPage, LoadError, Pages, useInventoryNavigation, useInventoryResource } from '../shared';
 import { useCounts, Search, ShelfFilter } from './shared';
 import { quantityLabel, entryLabel } from './measurements';
+import { StockResetModal } from './StockResetModal';
 
 export function StockScreen() { return <InventoryPage title="Current inventory."><CurrentStock /></InventoryPage>; }
 function CurrentStock() {
-  const { api, actor } = useCounts(); const nav = useInventoryNavigation();
+  const { api, actor, stores } = useCounts(); const nav = useInventoryNavigation();
+  const [resetOpen, setResetOpen] = useState(false); const [message, setMessage] = useState<string | null>(null);
   const [view, setView] = useRememberedState('inventory.stock.list', { query: '', cursor: '', shelf: '', filters: false });
   const { query, cursor, shelf, filters } = view; const setCursor = (cursor: string) => setView(value => ({ ...value, cursor }));
   const status = useInventoryResource(useCallback(() => api.status(), [api]));
   const resource = useInventoryResource(useCallback(() => api.stock(query, cursor, shelf), [api, query, cursor, shelf]));
+  const storeName = stores.find(store => store.storeId === actor?.storeId)?.storeName || 'the current store';
   return <><Card style={{ padding: 14, gap: 10 }}>
+    <Notice message={message} kind="success" />
     {status.data?.storeId === actor?.storeId ? <Body muted>{status.data?.lastCount ? `Last finalized count: ${status.data.lastCount.businessDate}` : 'Finalize your first count to set opening stock.'}</Body> : null}
     <Notice message={status.error} kind="error" />
     <View style={layout.wrap}>
@@ -28,12 +32,18 @@ function CurrentStock() {
     <Button title={filters ? 'Hide search and filters' : 'Search and shelf filters'} variant="quiet" onPress={() => setView(value => ({ ...value, filters: !value.filters }))} />
     {filters ? <><Search persistenceKey="inventory.stock.search" onSearch={query => setView(value => ({ ...value, query, cursor: '' }))} /><ShelfFilter persistenceKey="inventory.stock.shelf" value={shelf} onChange={shelf => setView(value => ({ ...value, shelf, cursor: '' }))} /></> : null}
     {query || shelf ? <Body muted>Filters applied.</Body> : null}
+    {actor?.role === 'owner' ? <Button title="Reset inventory" variant="quiet" onPress={() => { setMessage(null); setResetOpen(true); }} /> : null}
   </Card>
   {resource.loading ? <Loading label="Loading current inventory…" /> : resource.error || !resource.data ? <LoadError {...resource} /> : <>
     {!resource.data.items.length ? <Card><EmptyState icon="cube-outline" title="No matching store products" description="Assign catalog products to your store's shelves, or change your search." /></Card> : null}
     {resource.data.items.length ? <StockTable items={resource.data.items} onOpen={productId => nav.open({ pathname: '/stock/[productId]', params: { productId } })} /> : null}
     <Pages next={resource.data.nextCursor} cursor={cursor} setCursor={setCursor} />
   </>}
+  <StockResetModal open={resetOpen} storeId={actor?.storeId || 0} storeName={storeName} api={api} onClose={() => setResetOpen(false)} onReset={result => {
+    setResetOpen(false); setView({ query: '', cursor: '', shelf: '', filters: false });
+    setMessage(`${result.changedProducts} ${result.changedProducts === 1 ? 'quantity was' : 'quantities were'} reset to zero at ${storeName}.`);
+    void status.refresh(); void resource.refresh();
+  }} />
   </>;
 }
 

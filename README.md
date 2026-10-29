@@ -32,7 +32,7 @@ Implemented in the current source:
   reversal rules, and store-scoped production forecasts;
 - durable briefing jobs and a separate worker runtime; and
 - manager/owner invoice drafts, reviewed photo extraction and incoming stock previews;
-- additive PostgreSQL migrations `001` through `029`.
+- additive PostgreSQL migrations `001` through `030`.
 
 Mobile count observations now have a durable offline queue with a restricted
 prepared-count workspace; device acceptance remains pending. Review and stock

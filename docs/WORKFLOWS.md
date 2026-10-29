@@ -86,6 +86,7 @@ Status: **Both** = available on both clients; **Mobile only** / **Browser only**
 | Count inventory: start, enter, review | — | Inventory → Begin Count | `counts.submit` | Mobile only |
 | Post, reopen or cancel a count | — | Count → review | `counts.approve` | Mobile only |
 | Current stock and product stock detail; count history | — | Inventory → Current Inventory | `inventory.view` | Mobile only |
+| Temporary stock reset with confirmation | — | Current Inventory → Reset inventory | Owner only | Zero selected-store balances; preserve configuration and history |
 
 Heads Up is store staff communication. Owners and administrators can neither read
 nor edit it on either client (`backend/shiftly/stores/repository.py`).

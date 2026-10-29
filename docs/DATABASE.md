@@ -9,7 +9,7 @@ owner-reported as PostgreSQL 18, and that version has not been rehearsed; see
 
 ## Migration history
 
-Migrations `001` through `029` are present and must run in filename order.
+Migrations `001` through `030` are present and must run in filename order.
 
 | Range | Purpose |
 | --- | --- |
@@ -28,6 +28,7 @@ Migrations `001` through `029` are present and must run in filename order.
 | 027 | recipe ingredient sections; the same catalog product may appear in base and Variegato |
 | 028 | store-scoped invoice drafts and line snapshots; immutable closed history, no stock posting |
 | 029 | private invoice image jobs, leases, provenance and idempotent upload request mapping |
+| 030 | permit explicit owner stock-reset movements without rewriting existing rows or weakening history guards |
 
 Never edit an applied migration. Add the next numbered migration and document
 forward recovery. Back up valuable data before migration and rehearse fresh setup,
@@ -97,6 +98,12 @@ API/worker startup checks schema readiness and must not race to apply migrations
 Runtime commands and hosted sequencing are in [DEPLOYMENT.md](DEPLOYMENT.md);
 disposable test/recovery database commands are in [TESTING.md](TESTING.md).
 `TEST_DATABASE_URL` must never fall back to `DATABASE_URL`.
+
+Apply migration 030 before serving the owner reset endpoint. The migration changes
+constraints only and preserves existing quantities and history. Once reset records
+exist, retain their movement kind and zero-result constraint even if the temporary
+button and endpoint are retired. Do not roll back by deleting reset history or
+restoring the older kind constraint over those records.
 
 Hosted backup availability, restore timing, migration rehearsal, and the contents
 of any production database are operational evidence and are not asserted here.

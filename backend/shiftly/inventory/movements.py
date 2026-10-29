@@ -40,8 +40,10 @@ class MovementRepository:
     def apply(self, connection, actor, *, product_id, base_unit, quantity_after,
               kind, source_id, reverses_id=None, count_id=None, counted_on=None):
         after = bounded(quantity_after)
+        if kind == 'reset' and after != Decimal(0):
+            raise ValueError('Stock resets must set quantity to zero')
         before = self.balances(connection,actor,[product_id]).get(str(product_id))
-        if kind not in ('opening','count','production','reversal'):
+        if kind not in ('opening','count','production','reversal','reset'):
             raise ValueError('Unknown stock movement kind')
         if before and before['base_unit'] != base_unit:
             raise IdentityError('conflict','The stock unit changed. Reload before continuing.',reason='state_conflict')
@@ -79,3 +81,14 @@ class MovementRepository:
                 version=%s,last_movement_id=%s WHERE business_id=%s AND store_id=%s AND product_id=%s""",
                 (after,version,movement_id,actor.business_id,actor.store_id,product_id))
         return movement_id
+
+    @staticmethod
+    def reset_after(connection, actor, product_id, movement_id):
+        return connection.execute("""SELECT EXISTS(
+            SELECT 1 FROM inventory_stock_movements reset
+            JOIN inventory_stock_movements original
+              ON original.id=%s AND original.business_id=reset.business_id
+             AND original.store_id=reset.store_id AND original.product_id=reset.product_id
+            WHERE reset.business_id=%s AND reset.store_id=%s AND reset.product_id=%s
+              AND reset.kind='reset' AND reset.version>original.version)""",
+            (movement_id,actor.business_id,actor.store_id,product_id)).fetchone()[0]

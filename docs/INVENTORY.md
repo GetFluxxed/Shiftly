@@ -169,6 +169,29 @@ reviewing a preview of units, package sizes and affected shelves.
 - Count posting and production share a store lock. A production change makes an
   older open count stale, even if a reversal returns the same quantity.
 
+### Temporary owner reset
+
+Current Inventory offers an owner-only **Reset inventory** action for feature
+testing. The confirmation names the selected store and previews the number of
+existing stock balances. It sets every existing balance in that store to zero,
+including archived products and products outside the current search or shelf
+filter. Products without an opening count remain uncounted (`N/A`).
+
+Products, packages, container references, shelves, counts, invoices and historical
+records are retained. Each balance receives an immutable `reset` movement with
+the owner's identity and a new stock version; its last physical count remains
+unchanged. Reset is not a physical count or measured consumption.
+
+The server requires the exact owner role, current selected-store authority,
+explicit confirmation and an unchanged preview fingerprint. An open draft or
+review count blocks reset; finish or cancel it first. Reset, count posting and
+production share the store lock, and retries with the same request ID recover the
+original result. A reset also prevents reversing earlier production deductions
+into the new zero balances. Use a new reviewed count to establish actual stock.
+
+This temporary action may be retired by removing its control and endpoints;
+retain the `reset` movement kind and historical records when doing so.
+
 ## Recipes and production
 
 **Recipes**
@@ -199,8 +222,8 @@ reviewing a preview of units, package sizes and affected shelves.
   uncertain result freezes the payload until the original log is checked or the
   exact submission is retried.
 - `production.manage` can reverse a complete confirmed log, with a reason, using
-  the original quantities. A later physical count that supersedes the log blocks
-  reversal.
+  the original quantities. A later physical count or stock reset that supersedes
+  the log blocks reversal.
 - Finished product is not received into stock automatically.
 - Scale readings will never verify production usage.
 

@@ -20,6 +20,8 @@ export interface Comparison extends SnapshotProduct { previousQuantity: string |
 export interface StockItem extends SnapshotProduct { quantity: string | null; active: boolean; countId: string | null; countedOn: string | null; updatedAt: string | null; lastCountedAt?: string | null; lastMovement?: string | null; stockVersion?: number | null }
 export interface StockDetail extends StockItem { locations: Page<CountLine> }
 export interface CountStatus { storeId: number; openCount: Count | null; lastCount: Count | null }
+export interface StockResetPreview { storeId: number; stockFingerprint: string; productCount: number; nonzeroProducts: number; openCountId: string | null }
+export interface StockResetResult { storeId: number; resetId: string; resetProducts: number; changedProducts: number }
 
 function verify(value: unknown): asserts value { if (!value) throw new ApiError('This inventory response could not be verified. Reload before continuing.'); }
 function object(value: unknown): asserts value is Record<string, unknown> { verify(value && typeof value === 'object' && !Array.isArray(value)); }
@@ -65,7 +67,7 @@ function comparison(value: unknown): Comparison {
 function stock(value: unknown): StockItem {
   product(value); verify(quantity(value.quantity) && typeof value.active === 'boolean' && nullableId(value.countId) && optionalTime(value.countedOn) && optionalTime(value.updatedAt)
     && (value.lastCountedAt === undefined || optionalTime(value.lastCountedAt))
-    && (value.lastMovement === undefined || value.lastMovement === null || ['opening', 'count', 'production', 'reversal'].includes(String(value.lastMovement)))
+    && (value.lastMovement === undefined || value.lastMovement === null || ['opening', 'count', 'production', 'reversal', 'reset'].includes(String(value.lastMovement)))
     && (value.stockVersion === undefined || value.stockVersion === null || integer(value.stockVersion, 1)));
   return value as unknown as StockItem;
 }
@@ -76,6 +78,7 @@ function page<T>(value: unknown, parse: (item: unknown) => T): Page<T> {
 }
 function id(value: string) { verify(validId(value)); return value; }
 const uncertainMessage = 'We could not confirm this save. Keep the entry unchanged and retry to recover its saved result, or reload the count before making another change.';
+export const stockResetUncertainMessage = 'We could not confirm this inventory reset. Retry this unchanged confirmation to recover its result, or reload the preview before trying again.';
 export function countsApi(request: Request) {
   const write = (path: string, body: Record<string, unknown>, identity: MutationIdentity) => request<unknown>(path,
     { method: 'POST', body: { ...body, requestId: identity.for(path, body) }, uncertainMessage });
@@ -106,6 +109,22 @@ export function countsApi(request: Request) {
     transition: async (item: Count, action: 'review' | 'post' | 'reopen' | 'cancel', identity: MutationIdentity) => parseCount(await write(`/inventory/counts/${id(item.id)}/${action}`, { version: item.version }, identity)),
     history: async (after = '') => page(await request('/inventory/counts', { query: { after } }), parseCount),
     stock: async (q = '', after = '', shelf = '') => page(await request('/inventory/stock', { query: { q, after, shelf } }), stock),
+    resetPreview: async (): Promise<StockResetPreview> => {
+      const value = await request<unknown>('/inventory/stock/reset-preview'); object(value);
+      verify(integer(value.storeId, 1) && typeof value.stockFingerprint === 'string' && /^[a-f0-9]{64}$/.test(value.stockFingerprint)
+        && integer(value.productCount) && integer(value.nonzeroProducts) && Number(value.nonzeroProducts) <= Number(value.productCount)
+        && nullableId(value.openCountId));
+      return value as unknown as StockResetPreview;
+    },
+    resetStock: async (preview: StockResetPreview, identity: MutationIdentity): Promise<StockResetResult> => {
+      const path = '/inventory/stock/reset';
+      const body = { stockFingerprint: preview.stockFingerprint, confirmed: true };
+      const value = await request<unknown>(path, { method: 'POST', body: { ...body, requestId: identity.for(path, body) },
+        uncertainMessage: stockResetUncertainMessage });
+      object(value); verify(value.storeId === preview.storeId && validId(value.resetId) && value.resetProducts === preview.productCount
+        && integer(value.changedProducts) && Number(value.changedProducts) <= Number(value.resetProducts));
+      return value as unknown as StockResetResult;
+    },
     stockDetail: async (productId: string, after = ''): Promise<StockDetail> => {
       const value = await request<unknown>(`/inventory/stock/${id(productId)}`, { query: { after } }); const parsed = stock(value); object(value);
       return { ...parsed, locations: page(value.locations, parseCountLine) };

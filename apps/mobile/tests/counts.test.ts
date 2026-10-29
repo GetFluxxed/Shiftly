@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { entryTotal, entryLabel } from '../src/inventory/counts/measurements';
-import { countsApi } from '../src/inventory/counts/api';
+import { countsApi, stockResetUncertainMessage } from '../src/inventory/counts/api';
 import { MutationIdentity, type Request } from '../src/inventory/api';
 const product = { productId: '11111111-1111-4111-8111-111111111111', name: 'White Quella', sku: '000184', baseUnit: 'kg' as const, containerAmount: '6' };
 const count = { id: product.productId, storeId: 1, businessDate: '2026-09-25', state: 'draft', version: 1,
@@ -82,4 +82,31 @@ test('malformed count and stock responses fail closed', async () => {
 test('signed differences and opening balances survive response parsing', async () => {
   const result = await countsApi(request({ items: [{ ...product, previousQuantity: '18', quantity: '13.25', difference: '-4.75', locations: 2, missing: 0 }], nextCursor: null })).comparison(product.productId);
   assert.equal(result.items[0]?.difference, '-4.75');
+});
+test('stock reset preview and result responses are verified', async () => {
+  const fingerprint = 'a'.repeat(64); const resetId = '22222222-2222-4222-8222-222222222222';
+  const preview = await countsApi(request({ storeId: 4, stockFingerprint: fingerprint, productCount: 3, nonzeroProducts: 2, openCountId: null })).resetPreview();
+  assert.equal(preview.productCount, 3);
+  const result = await countsApi(request({ storeId: 4, resetId, resetProducts: 3, changedProducts: 2 })).resetStock(preview, new MutationIdentity());
+  assert.equal(result.changedProducts, 2);
+  await assert.rejects(countsApi(request({ ...preview, stockFingerprint: 'A'.repeat(64) })).resetPreview());
+  await assert.rejects(countsApi(request({ storeId: 4, resetId, resetProducts: 1, changedProducts: 2 })).resetStock(preview, new MutationIdentity()));
+  await assert.rejects(countsApi(request({ storeId: 5, resetId, resetProducts: 3, changedProducts: 2 })).resetStock(preview, new MutationIdentity()));
+});
+test('stock reset retries preserve request identity and use reset recovery guidance', async () => {
+  const calls: { path: string; options: Parameters<Request>[1] }[] = []; let failed = false;
+  const preview = { storeId: 4, stockFingerprint: 'b'.repeat(64), productCount: 1, nonzeroProducts: 1, openCountId: null };
+  const api = countsApi(async <T>(path: string, options?: Parameters<Request>[1]) => {
+    calls.push({ path, options }); if (!failed) { failed = true; throw new Error('Response lost'); }
+    return { storeId: 4, resetId: '22222222-2222-4222-8222-222222222222', resetProducts: 1, changedProducts: 1 } as T;
+  });
+  const identity = new MutationIdentity();
+  await assert.rejects(api.resetStock(preview, identity)); await api.resetStock(preview, identity);
+  assert.deepEqual(calls[0]?.options?.body, calls[1]?.options?.body);
+  assert.equal(calls[0]?.options?.uncertainMessage, stockResetUncertainMessage);
+});
+test('reset is an accepted stock movement while unknown balances stay unknown', async () => {
+  const base = { ...product, active: true, countId: null, countedOn: null, updatedAt: null, quantity: '0', lastMovement: 'reset' };
+  const result = await countsApi(request({ items: [base], nextCursor: null })).stock();
+  assert.equal(result.items[0]?.lastMovement, 'reset');
 });

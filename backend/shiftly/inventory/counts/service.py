@@ -1,6 +1,8 @@
 """Store-scoped physical count lifecycle; no catalog or account mutations."""
 import hashlib
 import json
+import re
+from decimal import Decimal
 from uuid import uuid4
 
 import psycopg
@@ -41,12 +43,14 @@ class CountService:
             raise IdentityError('forbidden','Inventory access is required for this store.',reason='permission_denied')
         return actor
 
-    def write(self, token, fields, capability, operation, payload, change):
+    def write(self, token, fields, capability, operation, payload, change, *, owner_only=False):
         request_id = valid.identifier(fields.get('requestId'))
         fingerprint = hashlib.sha256(json.dumps([operation,payload],sort_keys=True,separators=(',',':')).encode()).hexdigest()
         try:
             with self.connect() as connection:
                 actor = self.actor(connection,token,capability,fields.get('expectedStoreId'),writing=True)
+                if owner_only and actor.role != 'owner':
+                    raise IdentityError('forbidden','Only the business owner can reset stock.',reason='permission_denied')
                 MovementRepository.lock_store(connection,actor)
                 replay = self.audit.replay(connection,actor,request_id)
                 if replay:
@@ -232,3 +236,48 @@ class CountService:
             items = self.repository.stock(connection,actor,product_id=product_id)['items']
             item = found(items[0] if items else None)
             return {**item,'locations':self.repository.stock_locations(connection,actor,product_id,item['countId'],after) if item['countId'] else {'items':[],'nextCursor':None}}
+
+    @staticmethod
+    def _stock_fingerprint(store_id, balances):
+        state = [[str(row['product_id']),str(row['base_unit']),str(row['quantity']),row['version']]
+                 for row in balances]
+        return hashlib.sha256(json.dumps([store_id,state],separators=(',',':')).encode()).hexdigest()
+
+    def reset_preview(self, token):
+        with self.connect() as connection:
+            actor = self.actor(connection,token)
+            if actor.role != 'owner':
+                raise IdentityError('forbidden','Only the business owner can reset stock.',reason='permission_denied')
+            MovementRepository.lock_store(connection,actor)
+            balances = self.repository.reset_balances(connection,actor)
+            return {'storeId':actor.store_id,
+                    'stockFingerprint':self._stock_fingerprint(actor.store_id,balances),
+                    'productCount':len(balances),
+                    'nonzeroProducts':sum(row['quantity'] != Decimal(0) for row in balances),
+                    'openCountId':self.repository.open_count_id(connection,actor)}
+
+    def reset_stock(self, token, fields):
+        fingerprint = fields.get('stockFingerprint')
+        if not isinstance(fingerprint,str) or not re.fullmatch(r'[0-9a-f]{64}',fingerprint):
+            valid.invalid('Reload the stock reset preview before confirming.')
+        if fields.get('confirmed') is not True:
+            valid.invalid('Confirm the stock reset before continuing.')
+        def change(connection, actor):
+            balances = self.repository.reset_balances(connection,actor)
+            current = self._stock_fingerprint(actor.store_id,balances)
+            if current != fingerprint:
+                conflict('Stock changed after this preview. Reload the reset preview and confirm again.','stale_record')
+            open_count_id = self.repository.open_count_id(connection,actor)
+            if open_count_id:
+                conflict('Finish or cancel the open inventory count before resetting stock.')
+            reset_id = str(uuid4())
+            changed = sum(row['quantity'] != Decimal(0) for row in balances)
+            for row in balances:
+                MovementRepository().apply(connection,actor,product_id=str(row['product_id']),
+                    base_unit=row['base_unit'],quantity_after=Decimal(0),kind='reset',source_id=reset_id)
+            result = {'storeId':actor.store_id,'resetId':reset_id,
+                      'resetProducts':len(balances),'changedProducts':changed}
+            before = {'stockFingerprint':current,'productCount':len(balances),'nonzeroProducts':changed}
+            return reset_id,before,result
+        return self.write(token,fields,'inventory.view','stock.reset',
+                          [fingerprint,True],change,owner_only=True)

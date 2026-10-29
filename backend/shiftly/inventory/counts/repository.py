@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from backend.shiftly.identity.contracts import IdentityError
 
 from ..quantities import decimal_text
 from ..packages import PackageRepository
@@ -13,6 +14,7 @@ from ..validation import encode_product_cursor
 
 PAGE_SIZE = 40
 MAX_LINES = 10_000
+MAX_RESET_PRODUCTS = 10_000
 
 
 def rows(connection, query, parameters=()):
@@ -63,6 +65,22 @@ def stock_item(row):
 
 
 class CountRepository:
+    def reset_balances(self, connection, actor):
+        balances = rows(connection, '''SELECT product_id,base_unit,quantity,version
+            FROM inventory_stock_balances
+            WHERE business_id=%s AND store_id=%s
+            ORDER BY product_id LIMIT %s FOR UPDATE''',
+            (actor.business_id,actor.store_id,MAX_RESET_PRODUCTS+1))
+        if len(balances) > MAX_RESET_PRODUCTS:
+            raise IdentityError('conflict','This store has more than 10,000 stock balances. Contact support before resetting stock.',reason='state_conflict')
+        return balances
+
+    def open_count_id(self, connection, actor):
+        row = connection.execute("""SELECT id FROM inventory_counts
+            WHERE business_id=%s AND store_id=%s AND state IN ('draft','review')
+            ORDER BY started_at,id LIMIT 1""", (actor.business_id,actor.store_id)).fetchone()
+        return str(row[0]) if row else None
+
     def scope(self, connection, actor, product_ids=None):
         return rows(connection, '''SELECT p.id AS product_id,p.name,p.sku,p.base_unit,p.container_amount,p.version AS product_version,
                    a.shelf_id,s.name AS shelf_name
