@@ -13,6 +13,7 @@ from backend.shiftly.forecasts import ForecastService
 from backend.shiftly.inventory.receiving import ReceivingService
 from backend.shiftly.inventory.receiving.photos import InvoicePhotoService
 from backend.shiftly.stores import StoresRepository, StoresService
+from backend.shiftly.checklists import ChecklistService
 from .prompts import QUALITY_PROMPT, WEEKLY_PROMPT
 
 
@@ -31,6 +32,7 @@ class Services:
     forecasts: ForecastService | None = None
     receiving: ReceivingService | None = None
     invoice_photos: InvoicePhotoService | None = None
+    checklists: ChecklistService | None = None
 
 
 def build_services(*, settings, connection_factory, provider, weekly_connection_factory=None,
@@ -70,4 +72,5 @@ def build_services(*, settings, connection_factory, provider, weekly_connection_
                     ReceivingService(connection_factory, identity.accounts,
                                      photo_reading_available=bool(settings.openai_api_key)),
                     InvoicePhotoService(connection_factory, identity.accounts, model=settings.openai_model,
-                                        provider_available=bool(settings.openai_api_key)))
+                                        provider_available=bool(settings.openai_api_key)),
+                    ChecklistService(connection_factory, identity.accounts))

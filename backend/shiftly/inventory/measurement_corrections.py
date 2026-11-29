@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 
 from backend.shiftly.identity.contracts import IdentityError
 from . import validation as valid
-from .quantities import package_amount
+from .quantities import amount, decimal_text, package_amount
 from .repository import product as product_json
 
 
@@ -125,11 +125,16 @@ def correct(service, token, product_id, fields):
         valid.invalid('Supply the corrected full-container amount, or null when no package is configured.')
     canonical, label, label_unit = package_amount(
         fields.get('containerAmount'), base_unit, fields.get('containerUnit'))
+    requested_weight = fields.get('weightPerEachKg') if 'weightPerEachKg' in fields else None
+    if requested_weight is not None and base_unit != 'each':
+        valid.invalid('Only item-based products can have an individual item weight.')
+    weight_per_each_kg = (decimal_text(amount(requested_weight,label='Individual item weight'))
+                          if requested_weight is not None else None)
     acknowledged = fields.get('acknowledgeRecipes')
     if type(acknowledged) is not bool:
         valid.invalid('Recipe acknowledgement must be true or false.')
 
-    payload = [product_id, expected, base_unit, canonical, label, label_unit, acknowledged]
+    payload = [product_id, expected, base_unit, canonical, label, label_unit,weight_per_each_kg, acknowledged]
 
     def change(connection, actor):
         row, packages, issues, recipe_count = _inspect(
@@ -156,9 +161,10 @@ def correct(service, token, product_id, fields):
         connection.execute(
             '''UPDATE inventory_products SET base_unit=%s,container_amount=%s,
                    container_label_amount=%s,container_label_unit=%s,
+                   weight_per_each_kg=%s,
                    version=version+1,updated_at=NOW()
                WHERE business_id=%s AND id=%s''',
-            (base_unit, mirror_amount, mirror_label, mirror_label_unit,
+            (base_unit, mirror_amount, mirror_label, mirror_label_unit,weight_per_each_kg,
              actor.business_id, product_id),
         )
         if default is not None:

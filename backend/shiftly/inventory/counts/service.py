@@ -1,4 +1,4 @@
-"""Store-scoped physical count lifecycle; no catalog or account mutations."""
+"""Store-scoped physical count lifecycle, including explicit first shelf assignment."""
 import hashlib
 import json
 import re
@@ -9,6 +9,7 @@ import psycopg
 from backend.shiftly.identity.contracts import IdentityError
 from ..repository import InventoryRepository
 from ..movements import MovementRepository
+from ..packages import PackageRepository
 from .. import validation as valid
 from . import validation as measured
 from .repository import CountRepository, MAX_LINES, observation
@@ -43,7 +44,7 @@ class CountService:
             raise IdentityError('forbidden','Inventory access is required for this store.',reason='permission_denied')
         return actor
 
-    def write(self, token, fields, capability, operation, payload, change, *, owner_only=False):
+    def write(self, token, fields, capability, operation, payload, change, *, owner_only=False, authorize=None):
         request_id = valid.identifier(fields.get('requestId'))
         fingerprint = hashlib.sha256(json.dumps([operation,payload],sort_keys=True,separators=(',',':')).encode()).hexdigest()
         try:
@@ -51,6 +52,8 @@ class CountService:
                 actor = self.actor(connection,token,capability,fields.get('expectedStoreId'),writing=True)
                 if owner_only and actor.role != 'owner':
                     raise IdentityError('forbidden','Only the business owner can reset stock.',reason='permission_denied')
+                if authorize is not None:
+                    authorize(actor)
                 MovementRepository.lock_store(connection,actor)
                 replay = self.audit.replay(connection,actor,request_id)
                 if replay:
@@ -69,6 +72,9 @@ class CountService:
             return self.repository.dashboard(connection,actor)
 
     def start(self, token, fields):
+        workflow = fields.get('workflow','single')
+        if workflow not in ('single','back_front'):
+            valid.invalid('Choose a supported count workflow.')
         day = measured.business_date(fields.get('businessDate'))
         def change(connection, actor):
             if self.repository.dashboard(connection,actor)['openCount']:
@@ -76,30 +82,65 @@ class CountService:
             scope = self.repository.scope(connection,actor)
             if not scope:
                 conflict('Add at least one active product to the business catalog before starting a count.')
-            if len(scope)>MAX_LINES:
+            required_lines = len(scope) + (len({row['product_id'] for row in scope}) if workflow=='back_front' else 0)
+            if required_lines>MAX_LINES:
                 conflict('This store has too many count locations for a single count. Contact your administrator.')
             if any(row['base_unit'] not in ('each','g','kg') for row in scope):
                 conflict('A legacy volume product needs a supported stock unit before counting. Ask the catalog administrator.')
             count_id = str(uuid4())
-            self.repository.create(connection,actor,count_id,day,scope)
+            self.repository.create(connection,actor,count_id,day,scope,workflow)
             return count_id,None,self.repository.summary(connection,actor,count_id)
-        return self.write(token,fields,'counts.submit','count.started',day,change)
+        return self.write(token,fields,'counts.submit','count.started',day if workflow=='back_front' else [day,workflow],change)
 
-    def expansion(self, connection, actor, count):
-        existing_ids = self.repository.product_ids(connection,actor,count['id'])
-        existing_scope = self.repository.scope(connection,actor,list(existing_ids))
+    def reconciliation(self, connection, actor, count, *, lock=False):
+        locked_product_ids = self.repository.lock_configuration(connection,actor) if lock else None
+        snapshot = self.repository.snapshot_scope(connection,actor,count['id'])
+        existing_ids = {row['product_id'] for row in snapshot}
+        full_scope = self.repository.scope(connection,actor,locked_product_ids) if locked_product_ids is not None else self.repository.scope(connection,actor)
+        existing_scope = [row for row in full_scope if row['product_id'] in existing_ids]
         existing_scope_ids = {row['product_id'] for row in existing_scope}
-        if existing_scope_ids != existing_ids or self.repository.fingerprint(existing_scope) != count['configuration_hash']:
+        if existing_scope_ids != existing_ids:
             return None
-        full_scope = self.repository.scope(connection,actor)
+        snapshot_products = {}
+        snapshot_shelves = {}
+        for row in snapshot:
+            snapshot_products[row['product_id']] = row
+            snapshot_shelves.setdefault(row['product_id'],[]).append((row['shelf_id'],row['shelf_name']))
+        current_products = {}
+        current_shelves = {}
+        for row in existing_scope:
+            current_products[row['product_id']] = row
+            current_shelves.setdefault(row['product_id'],[]).append((row['shelf_id'],row['shelf_name'] or 'Unassigned'))
+        if any(snapshot_products[product_id]['base_unit'] != current_products[product_id]['base_unit']
+               or snapshot_shelves[product_id] != current_shelves[product_id] for product_id in existing_ids):
+            return None
         missing = [row for row in full_scope if row['product_id'] not in existing_ids]
-        if not missing:
-            return {'full':full_scope,'missing':[]}
-        if self.repository.line_count(connection,actor,count['id']) + len(missing) > MAX_LINES:
+        added_lines = len(missing) + (len({row['product_id'] for row in missing}) if count['workflow']=='back_front' else 0)
+        if self.repository.line_count(connection,actor,count['id']) + added_lines > MAX_LINES:
             return None
         if any(row['base_unit'] not in ('each','g','kg') for row in missing):
             return None
-        return {'full':full_scope,'missing':missing}
+        updates = []
+        packages = PackageRepository()
+        for product_id in sorted(existing_ids):
+            old,current = snapshot_products[product_id],current_products[product_id]
+            refresh_references = not old['observed']
+            container_amount = current['container_amount'] if refresh_references else old['container_amount']
+            weight_per_each_kg = (current['weight_per_each_kg'] if refresh_references
+                                  or (old['weight_per_each_kg'] is None and current['weight_per_each_kg'] is not None)
+                                  else old['weight_per_each_kg'])
+            package_snapshot = old['packages']
+            if refresh_references and old['product_version'] != current['product_version']:
+                package_snapshot = packages.packages(connection,actor.business_id,product_id,active_only=True)
+            if (old['name'],old['sku'],old['product_version'],old['container_amount'],old['weight_per_each_kg'],old['packages']) != (
+                    current['name'],current['sku'],current['product_version'],container_amount,weight_per_each_kg,package_snapshot):
+                updates.append({'product_id':product_id,'name':current['name'],'sku':current['sku'],
+                    'product_version':current['product_version'],'container_amount':container_amount,
+                    'weight_per_each_kg':weight_per_each_kg,
+                    'packages':package_snapshot,'references_changed':
+                        (old['container_amount'],old['weight_per_each_kg'],old['packages']) !=
+                        (container_amount,weight_per_each_kg,package_snapshot)})
+        return {'full':full_scope,'missing':missing,'updates':updates}
 
     def detail(self, token, count_id):
         count_id = valid.identifier(count_id)
@@ -108,10 +149,11 @@ class CountService:
             count = found(self.repository.count(connection,actor,count_id))
             current_hash = self.repository.fingerprint(self.repository.scope(connection,actor))
             changed = count['state'] in ('draft','review') and count['configuration_hash'] != current_hash
-            expansion = self.expansion(connection,actor,count) if count['state']=='draft' and changed else None
-            available = bool(expansion and expansion['missing'])
+            reconciliation = self.reconciliation(connection,actor,count) if count['state']=='draft' and changed else None
+            available = bool(reconciliation and reconciliation['missing'])
+            refresh = bool(reconciliation and reconciliation['updates'])
             return {**self.repository.summary(connection,actor,count_id), 'configurationChanged':changed,
-                    'catalogProductsAvailable':available}
+                    'catalogProductsAvailable':available,'catalogRefreshAvailable':refresh}
 
     def include_catalog(self, token, count_id, fields):
         count_id = valid.identifier(count_id)
@@ -122,20 +164,53 @@ class CountService:
             if count['state'] != 'draft':
                 conflict('Only a draft count can include newly available catalog products.')
             before = self.repository.summary(connection,actor,count_id)
-            expansion = self.expansion(connection,actor,count)
-            if expansion is None:
+            reconciliation = self.reconciliation(connection,actor,count,lock=True)
+            if reconciliation is None:
                 conflict('The existing count scope changed. Cancel it and start a fresh count.')
-            missing = expansion['missing']
+            missing, updates = reconciliation['missing'],reconciliation['updates']
             if missing:
                 product_ids = {row['product_id'] for row in missing}
                 self.repository.ensure_listings(connection,actor,product_ids)
-                self.repository.append_scope(connection,actor,count_id,missing)
-                self.repository.update_configuration(connection,count_id,self.repository.fingerprint(expansion['full']))
+                self.repository.append_scope(connection,actor,count_id,missing,count['workflow'])
+            if updates:
+                self.repository.reconcile_products(connection,actor,count_id,updates)
+            if missing or updates:
+                self.repository.update_configuration(connection,count_id,self.repository.fingerprint(reconciliation['full']))
             result = {**self.repository.summary(connection,actor,count_id),
-                      'configurationChanged':False,'catalogProductsAvailable':False,'addedProducts':len({row['product_id'] for row in missing}),
-                      'addedLines':len(missing)}
+                      'configurationChanged':False,'catalogProductsAvailable':False,'catalogRefreshAvailable':False,
+                      'addedProducts':len({row['product_id'] for row in missing}),'refreshedProducts':len(updates),
+                      'addedLines':len(missing) + (len({row['product_id'] for row in missing}) if count['workflow']=='back_front' else 0)}
             return count_id,before,result
         return self.write(token,fields,'counts.submit','count.catalog-included',[count_id,version],change)
+
+    def enable_two_pass(self, token, count_id, fields):
+        count_id = valid.identifier(count_id)
+        version = valid.version(fields.get('version'))
+        if fields.get('existingAmounts') != 'back_stock_only':
+            valid.invalid('Confirm that existing amounts are back stock only.')
+        def change(connection, actor):
+            count = found(self.repository.count(connection,actor,count_id,lock=True))
+            valid.current(count,version)
+            if count['state'] != 'draft' or count['workflow'] != 'single':
+                conflict('Only a legacy single-pass draft can be changed to two-pass counting.')
+            areas = self.repository.area_counts(connection,actor,count_id)
+            product_count = len(self.repository.product_ids(connection,actor,count_id))
+            if set(areas) != {'single'}:
+                conflict('This count has mixed observation areas and cannot be changed safely.')
+            if sum(areas.values()) + product_count > MAX_LINES:
+                conflict('This count would have too many locations after adding front partials.')
+            current_scope = self.repository.scope(connection,actor)
+            if count['configuration_hash'] != self.repository.fingerprint(current_scope):
+                conflict('Products, container references or shelves changed during this count. Cancel it and start a fresh count.')
+            totals = self.repository.totals(connection,actor,count_id)
+            for row in totals:
+                if (row['previous_quantity'],row['previous_count_id'],row['previous_stock_version']) != (row['current_quantity'],row['current_count_id'],row['current_stock_version']):
+                    conflict('Posted inventory changed since this count began. Cancel it and count against the latest inventory.')
+            before = self.repository.summary(connection,actor,count_id)
+            self.repository.enable_two_pass(connection,actor,count_id)
+            return count_id,before,self.repository.summary(connection,actor,count_id)
+        return self.write(token,fields,'counts.approve','count.two-pass-enabled',
+                          [count_id,version,'back_stock_only'],change)
 
     def lines(self, token, count_id, *, query='', after=None, shelf='', missing=False):
         count_id = valid.identifier(count_id)
@@ -165,12 +240,16 @@ class CountService:
                 conflict('This count is no longer editable. Reload its current status.')
             line = found(self.repository.line(connection,actor,count_id,line_id))
             valid.current(line,version)
-            quantity,entry = measured.measurement(fields.get('entry'),line)
+            quantity,entry,quantity_kg = measured.measurement(fields.get('entry'),line)
             before = observation(line)
-            self.repository.save_line(connection,actor,count_id,line_id,quantity,entry)
+            self.repository.save_line(connection,actor,count_id,line_id,quantity,quantity_kg,entry)
             return count_id,before,{'line':observation(self.repository.line(connection,actor,count_id,line_id)),
                                    'count':self.repository.summary(connection,actor,count_id)}
         return self.write(token,fields,'counts.submit','count.observed',[count_id,line_id,version,fields.get('entry')],change)
+
+    def assign_shelf(self, token, count_id, line_id, fields):
+        from .shelf_assignment import assign_shelf
+        return assign_shelf(self,token,count_id,line_id,fields)
 
     def comparisons(self, token, count_id, *, query='', after=None):
         count_id = valid.identifier(count_id)
@@ -184,6 +263,8 @@ class CountService:
     def ready(self, connection, actor, count):
         if count['configuration_hash'] != self.repository.fingerprint(self.repository.scope(connection,actor)):
             conflict('Products, container references or shelves changed during this count. An approver must cancel it and start a fresh count.')
+        if self.repository.invalid_shape(connection,actor,count['id']):
+            conflict('This count is missing required back or front locations. Cancel it and start a fresh count.')
         totals = self.repository.totals(connection,actor,count['id'])
         if not totals or any(row['missing'] for row in totals):
             conflict('Count every location before submitting. Confirm zero for items with none remaining.')

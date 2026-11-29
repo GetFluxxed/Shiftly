@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect
 
-from tests.inventory_services.test_counts import fields
+from tests.inventory_services.test_counts import fields, start
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 
 
@@ -42,7 +42,7 @@ def test_rendered_package_case_and_mixed_count_are_exact(page, native_inventory)
     options = i.service.packages(i.tokens['owner'], item['id'])['items']; case = next(row for row in options if row['name'] == 'Case of ten boxes')
     assert case['amount'] == '10000' and case['barcodes'] == ['SPOON-CASE']
 
-    page.goto(url + '/counts'); page.get_by_role('button', name='Start store count', exact=True).click()
+    count = start(i); page.goto(url + f'/counts/{count["id"]}')
     page.get_by_role('button', name='Count Spoons · Back shelf', exact=True).click()
     page.get_by_role('button', name='Add one Case of ten boxes', exact=True).click(); page.get_by_role('button', name='Add one Case of ten boxes', exact=True).click()
     for _ in range(3): page.get_by_role('button', name='Add one Container', exact=True).click()

@@ -516,3 +516,17 @@ test('crew and manager store switches never reach the transport even if a stale 
     assert.equal(h.controller.getSnapshot().actor?.storeId, 7);
   }
 });
+
+
+test('scoped feature callbacks reject a different user or store before sending', async () => {
+  const h = harness();
+  await h.controller.restore();
+  const before = h.calls.length;
+  for (const expectedActor of [{userId: 12, storeId: 7}, {userId: 11, storeId: 8}]) {
+    await assert.rejects(h.controller.request('/checklists/daily', {
+      method: 'POST', body: { expectedStoreId: expectedActor.storeId }, expectedActor,
+    }), /session changed/);
+  }
+  assert.equal(h.calls.length, before);
+  assert.equal(h.controller.getSnapshot().status, 'ready');
+});

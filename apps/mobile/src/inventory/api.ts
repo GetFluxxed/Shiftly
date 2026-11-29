@@ -6,19 +6,19 @@ export const stockUnits = ['each', 'g', 'kg'] as const;
 export type StockUnit = typeof stockUnits[number];
 export type ContainerUnit = StockUnit | 'lb';
 export type Unit = keyof typeof units;
-export interface Product { id: string; name: string; sku: string; baseUnit: Unit; active: boolean; version: number; containerAmount: string | null; containerLabelAmount?: string | null; containerLabelUnit?: ContainerUnit | null; canonicalProductId?: string | null }
+export interface Product { id: string; name: string; sku: string; baseUnit: Unit; active: boolean; version: number; containerAmount: string | null; weightPerEachKg?: string | null; containerLabelAmount?: string | null; containerLabelUnit?: ContainerUnit | null; canonicalProductId?: string | null }
 export type PackageKind = 'container' | 'box' | 'case';
 export interface Package { id: string; productId: string; name: string; amount: string; labelAmount?: string | null; labelUnit?: ContainerUnit | null; kind: PackageKind; active: boolean; version: number; isDefault: boolean; containedPackageId: string | null; containedCount: number | null; barcodes: string[] }
 export type PackageInput = { name: string; kind: PackageKind; amount?: string; amountUnit?: ContainerUnit; containedPackageId?: string | null; containedCount?: number | null; barcode?: string; barcodeType?: string };
 export interface CombinePreview { source: Product; target: Product; sourceVersion: number; targetVersion: number; packages: Package[]; shelves: number; canCombine: boolean; issues: string[] }
 export interface MeasurementContext { product: Product; canChangeUnit: boolean; issues: string[]; recipeCount: number }
-export interface MeasurementInput { baseUnit: StockUnit; containerAmount: string | null; containerUnit?: ContainerUnit; acknowledgeRecipes: boolean }
+export interface MeasurementInput { baseUnit: StockUnit; containerAmount: string | null; containerUnit?: ContainerUnit; weightPerEachKg?: string | null; acknowledgeRecipes: boolean }
 export interface Shelf { id: string; name: string; storeId: number; version: number }
 export interface ShelfProduct extends Product { storeQuantity: string | null }
 export interface Page<T> { items: T[]; nextCursor: string | null }
 export interface ShelfDetail extends Shelf { products: Page<ShelfProduct> }
 export type Request = <T>(path: string, options?: RequestOptions) => Promise<T>;
-export type ProductInput = { name: string; sku: string; baseUnit: StockUnit; containerAmount?: string | null; containerUnit?: ContainerUnit; barcodeType?: string };
+export type ProductInput = { name: string; sku: string; baseUnit: StockUnit; containerAmount?: string | null; containerUnit?: ContainerUnit; weightPerEachKg?: string | null; barcodeType?: string };
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function validId(id: unknown): id is string { return typeof id === 'string' && idPattern.test(id); }
 function verify(condition: unknown): asserts condition {
@@ -38,9 +38,12 @@ function product(value: unknown): Product {
     && typeof value.baseUnit === 'string' && Object.hasOwn(units, value.baseUnit)
     && typeof value.active === 'boolean' && Number.isSafeInteger(value.version) && Number(value.version) > 0);
   const amount = value.containerAmount ?? null, labelAmount = value.containerLabelAmount ?? null, labelUnit = value.containerLabelUnit ?? null;
+  const weightPerEachKg = value.weightPerEachKg ?? null;
   verify(amount === null || (typeof amount === 'string' && /^\d{1,9}(?:\.\d{1,9})?$/.test(amount) && Number(amount) > 0
     && (value.baseUnit !== 'each' || Number.isInteger(Number(amount)))));
   verify((labelAmount === null) === (labelUnit === null) && (labelAmount === null || validLabelAmount(labelAmount, labelUnit)));
+  verify(weightPerEachKg === null || (value.baseUnit === 'each' && typeof weightPerEachKg === 'string'
+    && /^\d{1,9}(?:\.\d{1,9})?$/.test(weightPerEachKg) && Number(weightPerEachKg) > 0));
   verify(value.canonicalProductId === undefined || value.canonicalProductId === null || validId(value.canonicalProductId));
   return { ...value, containerAmount: amount, containerLabelAmount: labelAmount, containerLabelUnit: labelUnit } as unknown as Product;
 }
@@ -106,7 +109,7 @@ export function inventoryApi(request: Request) {
       return { sku: value.sku, product: value.product === null ? null : product(value.product), package: value.package === null || value.package === undefined ? null : parsePackage(value.package) };
     },
     createProduct: async (fields: ProductInput, identity: MutationIdentity) => product(await write('/inventory/products', fields, identity)),
-    editProduct: async (item: Product, name: string, sku: string, identity: MutationIdentity, containerAmount = item.containerLabelAmount ?? item.containerAmount, containerUnit: ContainerUnit = item.containerLabelUnit ?? item.baseUnit as ContainerUnit) => product(await write(`/inventory/products/${pathId(item.id)}`, { name, sku, containerAmount, ...(containerAmount ? { containerUnit } : {}), version: item.version }, identity)),
+    editProduct: async (item: Product, name: string, sku: string, identity: MutationIdentity, containerAmount = item.containerLabelAmount ?? item.containerAmount, containerUnit: ContainerUnit = item.containerLabelUnit ?? item.baseUnit as ContainerUnit, weightPerEachKg = item.weightPerEachKg ?? null) => product(await write(`/inventory/products/${pathId(item.id)}`, { name, sku, containerAmount, ...(containerAmount ? { containerUnit } : {}), weightPerEachKg, version: item.version }, identity)),
     measurement: async (id: string): Promise<MeasurementContext> => {
       const value = await request<unknown>(`/inventory/products/${pathId(id)}/measurement`); record(value);
       verify(typeof value.canChangeUnit === 'boolean' && Array.isArray(value.issues) && value.issues.length <= 10

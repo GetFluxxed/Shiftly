@@ -16,6 +16,8 @@ export interface IssuedSession extends AccountStatus {
 export interface SignInFields { storeCode?: string; username: string; password: string }
 export interface RedemptionFields { token: string; password: string }
 export interface RequestOptions {
+  /** Reject callbacks from a former screen/account before transport. Never transmitted. */
+  expectedActor?: { userId: number; storeId: number };
   method?: 'GET' | 'POST';
   body?: Record<string, unknown>;
   query?: Record<string, string>;

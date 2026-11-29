@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "title": "Manager daily walkthrough",
+  "sections": [
+    {
+      "id": "store",
+      "title": "Store walkthrough",
+      "items": [
+        {
+          "id": "store-exterior",
+          "label": "Exterior is clean, including walkways and benches."
+        },
+        {
+          "id": "store-atmosphere",
+          "label": "Lobby lighting, smell, and music are appropriate."
+        },
+        {
+          "id": "store-glass",
+          "label": "Glass is clean."
+        },
+        {
+          "id": "store-lobby",
+          "label": "Lobby is clean and organized, including tables, chairs, and floors."
+        },
+        {
+          "id": "store-waffles",
+          "label": "Sufficient waffle items are prepared."
+        },
+        {
+          "id": "store-trash",
+          "label": "Trash cans are clean and not overflowing."
+        },
+        {
+          "id": "store-pints",
+          "label": "Pint freezer is stocked according to the schematic."
+        },
+        {
+          "id": "store-bathrooms",
+          "label": "Bathrooms are clean and stocked."
+        },
+        {
+          "id": "store-attention",
+          "label": "Identify any areas requiring immediate attention."
+        }
+      ],
+      "noteFields": [
+        {
+          "id": "immediateAttention",
+          "label": "Immediate attention / follow-up items"
+        }
+      ]
+    },
+    {
+      "id": "food",
+      "title": "Food quality",
+      "items": [
+        {
+          "id": "food-labels",
+          "label": "Check labels on all products in the front of house (FOH)."
+        },
+        {
+          "id": "food-cookies",
+          "label": "Confirm cookies are labeled and dated underneath the tray."
+        },
+        {
+          "id": "food-reserves",
+          "label": "Check reserves for the day."
+        },
+        {
+          "id": "food-unavailable",
+          "label": "Mark any out-of-stock items on the delivery tablet."
+        },
+        {
+          "id": "food-service",
+          "label": "Confirm items are stocked and ready for service."
+        },
+        {
+          "id": "food-temperatures",
+          "label": "Check temperatures of all refrigerators, inside and outside."
+        },
+        {
+          "id": "food-sanitizer",
+          "label": "Check sanitizer bucket and sink parts per million (PPM)."
+        }
+      ],
+      "noteFields": []
+    },
+    {
+      "id": "uniform",
+      "title": "Uniform & appearance",
+      "items": [
+        {
+          "id": "uniform-approved",
+          "label": "Team members are wearing the approved uniform."
+        },
+        {
+          "id": "uniform-clean",
+          "label": "Uniforms are clean, neat, and presentable."
+        },
+        {
+          "id": "uniform-names",
+          "label": "Required name tags are visible and properly worn."
+        },
+        {
+          "id": "uniform-footwear",
+          "label": "Footwear meets the store's uniform and safety standards."
+        },
+        {
+          "id": "uniform-grooming",
+          "label": "Hair, grooming, and accessories meet company standards."
+        },
+        {
+          "id": "uniform-concerns",
+          "label": "Address any uniform or appearance concerns with the team member."
+        }
+      ],
+      "noteFields": [
+        {
+          "id": "uniformFollowUp",
+          "label": "Uniform follow-up / items to correct"
+        }
+      ]
+    },
+    {
+      "id": "manager",
+      "title": "Manager tasks",
+      "items": [
+        {
+          "id": "manager-breaks",
+          "label": "Print the line chart for the day and lay out breaks."
+        },
+        {
+          "id": "manager-scooping",
+          "label": "Confirm each team member completes their scooping weights for the day."
+        },
+        {
+          "id": "manager-cash",
+          "label": "Check that the cash drawer has sufficient change."
+        },
+        {
+          "id": "manager-shift-checklist",
+          "label": "Based on the time of day, work with the team to complete the required checklist: pre-peak, opening, or closing."
+        },
+        {
+          "id": "manager-delegate",
+          "label": "Delegate any tasks that have not been completed."
+        }
+      ],
+      "noteFields": []
+    },
+    {
+      "id": "gelato",
+      "title": "Gelato quality",
+      "items": [
+        {
+          "id": "gelato-showcase",
+          "label": "Check the consistency and appearance of gelato in the showcase."
+        },
+        {
+          "id": "gelato-melting",
+          "label": "Look for any signs of melting."
+        },
+        {
+          "id": "gelato-tasting",
+          "label": "Taste three flavors and assess consistency, flavor, and overall quality."
+        },
+        {
+          "id": "gelato-adjustments",
+          "label": "Make any adjustments needed based on the current condition of the gelato."
+        }
+      ],
+      "noteFields": []
+    },
+    {
+      "id": "follow-up",
+      "title": "Follow-up & accountability",
+      "items": [],
+      "noteFields": [
+        {
+          "id": "correctiveActions",
+          "label": "Adjustments made / corrective actions"
+        },
+        {
+          "id": "delegatedTasks",
+          "label": "Tasks delegated — assigned to / due by"
+        },
+        {
+          "id": "handoff",
+          "label": "Outstanding items for next manager"
+        }
+      ]
+    }
+  ],
+  "tastingFields": [
+    {
+      "id": "flavor",
+      "label": "Flavor"
+    },
+    {
+      "id": "consistency",
+      "label": "Consistency"
+    },
+    {
+      "id": "notes",
+      "label": "Flavor / quality notes"
+    }
+  ]
+}

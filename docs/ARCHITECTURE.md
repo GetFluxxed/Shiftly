@@ -94,10 +94,17 @@ counts, movements, production logs, and forecasts. Product/package identities ar
 stable; archived or redirected records preserve references. Exact decimal strings
 cross the API boundary and PostgreSQL `NUMERIC` values remain authoritative.
 
-A whole-store count progresses draft -> review -> posted. Posting checks versions,
-scope, completeness, and authorization, then writes movements and balances in one
-transaction. Production confirmation snapshots recipe inputs, deducts recipe
-quantity × batches × 1.01, and posts atomically. Reversal is explicit and
+A whole-store count progresses draft -> review -> posted. New counts use the
+single additive workflow: one observation per existing shelf placement or
+Unassigned line, with up to nine ordered atomic amounts from three compact
+Container/Units/KG sets in one line save. One
+saved amount, including explicit zero, completes that line; other uncounted lines
+block submission and posting; synced review remains readable. Posting checks versions, scope, completeness, and
+authorization, then writes movements and balances in one transaction. Historical
+single and back_front counts remain readable; explicit back_front API requests
+retain their previous required front behavior. Production confirmation snapshots
+recipe inputs, deducts recipe quantity × batches × 1.01, and posts atomically.
+Reversal is explicit and
 constrained by later physical counts. Forecasts read a bounded store snapshot,
 compute exact facts, and ask the configured provider for structured advisory
 suggestions in the durable worker. Output is validated and cannot write stock or
@@ -142,6 +149,14 @@ provider transport now lives in `runtime/provider.py`, durable jobs in
 | 2026-10-11 | [ENGINEERING.md](../ENGINEERING.md) adopted. Provider/job implementation moved out of the legacy facade. `psycopg-pool` remains the only runtime pool dependency. |
 | 2026-10-29 | Extend the existing inventory return trail across native feature routes. One bounded, allowlisted navigation boundary preserves immediate origins across hidden tabs; restoration rechecks each parent against current access. Page Back controls and native Back share callbacks, while completed flows can select a canonical return parent. |
 | 2026-10-29 | The temporary owner inventory reset zeros selected-store balances through explicit immutable `reset` movements. It preserves configuration and physical-count evidence, rejects open counts and stale previews, shares the stock transaction lock, and prevents pre-reset production reversals. Retiring the action must preserve its historical movement kind. |
+| 2026-10-31 | Counts retain separate back-stock shelf observations and one combined front observation per product, with independent line versions and server-enforced completion of both passes. Earlier counts preserve their single-pass meaning; explicit approver adoption of a draft preserves known back-only evidence and adds uncounted front observations. Posted history is never converted. |
+| 2026-10-31 | Draft counts reconcile safe catalog additions and metadata changes after pending observations sync. Container/package references refresh only for wholly unobserved products; any saved observation freezes that product's references for the count. Reference changes invalidate old line versions. Units, existing locations and stock baselines remain protected; cancellation is independent of count completion and catalog freshness. |
+| 2026-10-31 | Weighted item counting keeps canonical `each` quantities and snapshots kg per item. Fractional equivalents are supported with explicit nine-place half-up precision and original entered mass retained separately. A first missing weight can enrich a draft's saved piece observations; subsequent observed references freeze. First shelf assignment is an explicit dual-capability transaction for Unassigned back/single lines, preserving measured evidence and rejecting stale scope. |
+| 2026-11-01 | Supersede the 2026-10-31 default two-pass count workflow with `single` as the default: one observation per existing shelf placement or Unassigned line, up to three additive atomic amounts (`{mode: "amounts", amounts: [...]}`), and no mandatory BOH/FOH pass. Explicit `back_front` API requests and existing history retain their prior required front behavior. Saved amounts replace a line observation atomically; blank optional rows are ignored, retries do not duplicate amounts, and review remains visible while synced. |
+| 2026-11-01 | Present each additive amount set as stacked Container/Units/KG fields and retain two optional extra sets. Extend the existing flat atomic-entry bound from three to nine so every entered field retains its original unit and conversion reference; no new entry kind or schema migration. Blank fields remain omitted, and reopening preserves ordering and typed values. |
+| 2026-11-28 | Manager walkthroughs are personal to the authenticated account, selected store and explicit local calendar date. A dedicated checklist service owns versioned atomic saves and idempotent retry records, separate from inventory/reporting. The native client validates user/store/date responses and rejects stale account/store callbacks before transport. Checklist drafts are scoped to their source version; no offline mutation queue. |
+| 2026-11-28 | Explicit checklist completion publishes a frozen template/data snapshot on the existing personal daily row. It requires all saved checks and locks later edits. A separate Checklists inbox reads bounded selected-store completions for managers/owners with report access; drafts remain private. Reusing the row and scoped replay records avoids duplicate lifecycle/report copies and does not invoke shift-report AI jobs. |
+| 2026-11-28 | Widen personal walkthrough identity to account/store/day/kind so Opening, Midday and Closing have independent progress, notes and immutable completion. The same canonical checklist template is reused. Pre-existing daily rows and snapshots remain unchanged under the reserved `daily` kind, displayed as Earlier walkthrough; new requests cannot create legacy rows. Report pages sort by checklist date before completion time and are grouped by date in the native inbox. |
 
 ## Failure and release boundaries
 

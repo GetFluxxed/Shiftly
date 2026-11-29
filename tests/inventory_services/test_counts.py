@@ -23,12 +23,39 @@ def setup_stock(i, *, shelves=1):
 
 
 def start(i):
-    return i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25'))
+    return i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25',workflow='back_front'))
+
+
+def count_lines(i, count_id, *, token=None, **filters):
+    token = token or i.tokens['owner']
+    result, after = [], None
+    while True:
+        page = i.counts.lines(token,count_id,after=after,**filters)
+        result.extend(page['items'])
+        after = page['nextCursor']
+        if after is None:
+            return result
+
+
+def back_line(i, count_id, *, token=None):
+    return next(line for line in count_lines(i,count_id,token=token) if line['area'] in ('single','back'))
+
+
+def complete_front_zero(i, count, *, token=None, store=None):
+    """Fixture stock lives in back; explicitly observe no front stock."""
+    token = token or i.tokens['owner']
+    for line in count_lines(i,count['id'],token=token):
+        if line['area'] == 'front' and line['quantity'] is None:
+            result = i.counts.save(token,count['id'],line['id'],fields(i,
+                expectedStoreId=store or i.stores[0],version=line['version'],
+                entry={'mode':'total','amount':'0','unit':line['baseUnit']}))
+            count = result['count']
+    return count
 
 
 def observe_all(i, count, *, amount='13.25'):
-    for line in i.counts.lines(i.tokens['owner'],count['id'])['items']:
-        result=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=line['version'],entry={'mode':'total','amount':amount,'unit':'kg'}))
+    for line in count_lines(i,count['id']):
+        result=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=line['version'],entry={'mode':'total','amount':'0' if line['area']=='front' else amount,'unit':'kg'}))
     return result['count']
 
 
@@ -45,7 +72,7 @@ def denied(code, operation):
 
 def test_full_count_draft_resume_review_post_and_history(inventory):
     i=inventory;p,_=setup_stock(i);c=start(i)
-    line=i.counts.lines(i.tokens['owner'],c['id'])['items'][0]
+    line=back_line(i,c['id'])
     assert line['quantity'] is None and c['countedLines']==0
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity'] is None
     denied('conflict',lambda:i.counts.transition(i.tokens['owner'],c['id'],'review',fields(i,version=c['version'])))
@@ -56,8 +83,9 @@ def test_full_count_draft_resume_review_post_and_history(inventory):
     assert i.counts.detail(i.tokens['owner'],c['id'])['countedLines']==1
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity'] is None
     comparison=i.counts.comparisons(i.tokens['owner'],c['id'])['items'][0]
-    assert comparison['quantity']=='13.25' and comparison['previousQuantity'] is None and comparison['difference'] is None
-    reviewed=i.counts.transition(i.tokens['owner'],c['id'],'review',fields(i,version=saved['count']['version']))
+    assert comparison['quantity'] is None and comparison['backQuantity']=='13.25' and comparison['frontQuantity'] is None
+    completed=complete_front_zero(i,saved['count'])
+    reviewed=i.counts.transition(i.tokens['owner'],c['id'],'review',fields(i,version=completed['version']))
     denied('conflict',lambda:i.counts.save(i.tokens['owner'],c['id'],line['id'],fields(i,version=2,entry=body['entry'])))
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity'] is None
     final_body=fields(i,version=reviewed['version'])
@@ -65,7 +93,7 @@ def test_full_count_draft_resume_review_post_and_history(inventory):
     assert i.counts.transition(i.tokens['owner'],c['id'],'post',final_body)==published
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity']=='13.25'
     detail=i.counts.stock_detail(i.tokens['owner'],p['id'])
-    assert detail['locations']['items'][0]['entry']==body['entry']
+    assert next(item for item in detail['locations']['items'] if item['area']=='back')['entry']==body['entry']
     assert i.counts.history(i.tokens['owner'])['items'][0]['state']=='posted'
     with i.connect() as db:
         assert db.execute('SELECT count(*),sum(quantity_after) FROM inventory_stock_postings').fetchone()==(1,13.25)
@@ -81,16 +109,16 @@ def test_location_totals_explicit_zero_and_unassigned(inventory):
     first=i.counts.lines(i.tokens['owner'],c['id'],shelf=shelves[0]['id'])['items'][0]
     i.counts.save(i.tokens['owner'],c['id'],first['id'],fields(i,version=1,entry={'mode':'total','amount':'0','unit':'kg'}))
     assert i.counts.comparisons(i.tokens['owner'],c['id'])['items'][0]['quantity'] is None
-    remaining=i.counts.lines(i.tokens['owner'],c['id'],missing=True)['items']
+    remaining=[line for line in count_lines(i,c['id'],missing=True) if line['area']=='back']
     assert len(remaining)==1
     result=i.counts.save(i.tokens['owner'],c['id'],remaining[0]['id'],fields(i,version=1,entry={'mode':'total','amount':'1250','unit':'g'}))
-    post(i,result['count'])
+    post(i,complete_front_zero(i,result['count']))
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity']=='1.25'
     for shelf in shelves:
         live=i.service.shelf(i.tokens['owner'],shelf['id'])
         i.service.place(i.tokens['owner'],shelf['id'],p['id'],fields(i,version=live['version'],active=False))
     new=start(i)
-    unassigned=i.counts.lines(i.tokens['owner'],new['id'],shelf='unassigned')['items']
+    unassigned=[line for line in count_lines(i,new['id'],shelf='unassigned') if line['area']=='back']
     assert len(unassigned)==1 and unassigned[0]['shelfId'] is None
 
 
@@ -110,7 +138,7 @@ def test_changed_configuration_cancellation_and_historical_reference(inventory):
 
 
 def test_scope_permissions_revocation_and_stale_versions(inventory):
-    i=inventory;p,_=setup_stock(i);c=start(i);line=i.counts.lines(i.tokens['owner'],c['id'])['items'][0]
+    i=inventory;p,_=setup_stock(i);c=start(i);line=back_line(i,c['id'])
     denied('forbidden',lambda:i.counts.start(i.tokens['crew'],fields(i,businessDate='2026-09-25')))
     denied('forbidden',lambda:i.counts.dashboard(i.tokens['noinventory']))
     for token in (i.second,i.tokens['foreign']):
@@ -122,7 +150,8 @@ def test_scope_permissions_revocation_and_stale_versions(inventory):
     body=fields(i,version=1,entry={'mode':'total','amount':'0','unit':'kg'})
     result=i.counts.save(i.tokens['crew'],c['id'],line['id'],body)
     denied('conflict',lambda:i.counts.save(i.tokens['owner'],c['id'],line['id'],fields(i,version=1,entry=body['entry'])))
-    reviewed=i.counts.transition(i.tokens['crew'],c['id'],'review',fields(i,version=result['count']['version']))
+    completed=complete_front_zero(i,result['count'],token=i.tokens['crew'])
+    reviewed=i.counts.transition(i.tokens['crew'],c['id'],'review',fields(i,version=completed['version']))
     denied('forbidden',lambda:i.counts.transition(i.tokens['crew'],c['id'],'post',fields(i,version=reviewed['version'])))
     reopened=i.counts.transition(i.tokens['manager'],c['id'],'reopen',fields(i,version=reviewed['version']))
     assert reopened['state']=='draft'
@@ -139,12 +168,13 @@ def test_concurrent_start_edit_and_post_are_safe(inventory):
         except IdentityError as error:return error.code
     with ThreadPoolExecutor(2) as pool: results=list(pool.map(lambda _:attempt(lambda:start(i)),range(2)))
     assert results.count('conflict')==1
-    c=next(item for item in results if isinstance(item,dict));line=i.counts.lines(i.tokens['owner'],c['id'])['items'][0]
+    c=next(item for item in results if isinstance(item,dict));line=back_line(i,c['id'])
     def save(amount):return attempt(lambda:i.counts.save(i.tokens['owner'],c['id'],line['id'],fields(i,version=1,entry={'mode':'total','amount':amount,'unit':'kg'})))
     with ThreadPoolExecutor(2) as pool: results=list(pool.map(save,['1','2']))
     assert results.count('conflict')==1
     saved=next(item for item in results if isinstance(item,dict))
-    c=i.counts.transition(i.tokens['owner'],c['id'],'review',fields(i,version=saved['count']['version']))
+    completed=complete_front_zero(i,saved['count'])
+    c=i.counts.transition(i.tokens['owner'],c['id'],'review',fields(i,version=completed['version']))
     body=fields(i,version=c['version'])
     with ThreadPoolExecutor(2) as pool:
         results=list(pool.map(lambda _:i.counts.transition(i.tokens['owner'],c['id'],'post',body),range(2)))
@@ -196,12 +226,13 @@ def test_native_count_endpoints(inventory):
     c=client.post(base+'/counts',headers=headers,json=fields(i,businessDate='2026-09-25'))
     assert c.status_code==200,c.text
     c=c.json();path=base+'/counts/'+c['id']
-    line=client.get(path+'/lines',headers=headers).json()['items'][0]
+    lines=client.get(path+'/lines',headers=headers).json()['items']
     for bad_headers in ({},{'Cookie':'shiftly_account_session='+i.tokens['owner']},{'Authorization':'Bearer wrong'}):
         assert client.get(path,headers=bad_headers).status_code==401
     assert client.get(path+'/lines?missing=nonsense',headers=headers).status_code==400
-    saved=client.post(path+'/lines/'+line['id'],headers=headers,json=fields(i,version=1,entry={'mode':'total','amount':'0','unit':'kg'}))
-    assert saved.status_code==200,saved.text
+    for line in lines:
+        saved=client.post(path+'/lines/'+line['id'],headers=headers,json=fields(i,version=1,entry={'mode':'total','amount':'0','unit':'kg'}))
+        assert saved.status_code==200,saved.text
     assert client.post(path+'/review',headers=headers,json=fields(i,version=saved.json()['count']['version'])).status_code==200
     c=client.get(path,headers=headers).json()
     final=client.post(path+'/post',headers=headers,json=fields(i,version=c['version']))
@@ -219,11 +250,14 @@ def test_count_and_stock_pagination_search_and_shelf_filters(inventory):
         i.service.place(i.tokens['owner'],shelf['id'],p['id'],fields(i,version=live['version'],active=True))
     c=start(i)
     for reader in (lambda after:i.counts.stock(i.tokens['owner'],after=after),
-                   lambda after:i.counts.lines(i.tokens['owner'],c['id'],after=after),
                    lambda after:i.counts.comparisons(i.tokens['owner'],c['id'],after=after)):
         first=reader(None);second=reader(first['nextCursor'])
         assert len(first['items'])==40 and len(second['items'])==2 and second['nextCursor'] is None
         assert [p['name'] for p in first['items']+second['items']]==[f'Ingredient {n:02}' for n in range(41)]+['White Quella']
+    lines=count_lines(i,c['id'])
+    assert len(lines)==84 and len({line['id'] for line in lines})==84
+    for area in ('back','front'):
+        assert [line['name'] for line in lines if line['area']==area]==[f'Ingredient {n:02}' for n in range(41)]+['White Quella']
     assert len(i.counts.stock(i.tokens['owner'],query='COUNT-40',shelf=shelf['id'])['items'])==1
     assert i.counts.stock(i.tokens['owner'],shelf='unassigned')['items']==[]
     assert len(i.counts.lines(i.tokens['owner'],c['id'],query='ingredient 40',shelf=shelf['id'])['items'])==1
@@ -234,7 +268,7 @@ def test_archiving_never_erases_a_posted_balance_and_new_listing_is_unknown(inve
     i.service.product_state(i.tokens['owner'],p['id'],fields(i,version=p['version'],active=False))
     retained=i.counts.stock(i.tokens['owner'])['items'][0]
     assert retained['quantity']=='13.25' and retained['active'] is False and retained['countId']==c['id']
-    assert i.counts.stock_detail(i.tokens['owner'],p['id'])['locations']['items'][0]['quantity']=='13.25'
+    assert next(line for line in i.counts.stock_detail(i.tokens['owner'],p['id'])['locations']['items'] if line['area']=='back')['quantity']=='13.25'
 
 
 def test_reused_request_id_cannot_change_payload(inventory):

@@ -9,7 +9,7 @@ import { validId } from '../api';
 import { InventoryItem, InventoryList } from '../InventoryItem';
 import { InventoryPage, LoadError, Pages, useInventoryNavigation, useInventoryResource } from '../shared';
 import { useCounts, Search, ShelfFilter } from './shared';
-import { quantityLabel, entryLabel } from './measurements';
+import { quantityLabel, entryLabel, weightedQuantityLabel } from './measurements';
 import { StockResetModal } from './StockResetModal';
 
 export function StockScreen() { return <InventoryPage title="Current inventory."><CurrentStock /></InventoryPage>; }
@@ -51,8 +51,8 @@ function StockTable({ items, onOpen }: { items: import('./api').StockItem[]; onO
   return <Card style={styles.table}><View style={styles.header} accessibilityRole="header"><Text style={[styles.headText, styles.name]}>Product</Text><Text style={[styles.headText, styles.quantity]}>Quantity</Text><Text style={[styles.headText, styles.unit]}>Unit</Text><Text style={[styles.headText, styles.updated]}>Updated</Text></View>
     {items.map(item => <Pressable key={item.productId} accessibilityRole="button" accessibilityLabel={`View stock: ${item.name}. ${item.quantity === null ? 'N/A' : item.quantity} ${item.baseUnit === 'each' ? 'items' : item.baseUnit}`} onPress={() => onOpen(item.productId)} style={styles.row}>
       <View style={styles.name}><Text numberOfLines={2} style={styles.product}>{item.name}</Text>{!item.active ? <Text style={styles.archived}>Archived</Text> : null}</View>
-      <Text style={[styles.cell, styles.quantity, styles.exactQuantity]}>{item.quantity === null ? 'N/A' : item.quantity}</Text>
-      <Text style={[styles.cell, styles.unit]} numberOfLines={1}>{item.baseUnit === 'each' ? 'items' : item.baseUnit}</Text>
+      <View style={styles.quantity}><Text style={styles.exactQuantity}>{item.quantity === null ? 'N/A' : item.weightPerEachKg && item.quantityKg ? item.quantityKg : item.quantity}</Text>{item.weightPerEachKg && item.quantity !== null ? <Text style={styles.secondaryQuantity}>≈ {item.quantity}</Text> : null}</View>
+      <Text style={[styles.cell, styles.unit]} numberOfLines={1}>{item.weightPerEachKg ? 'kg' : item.baseUnit === 'each' ? 'items' : item.baseUnit}</Text>
       <Text style={[styles.cell, styles.updated]} numberOfLines={2}>{item.updatedAt ? friendlyDate(item.updatedAt) : '—'}</Text>
     </Pressable>)}</Card>;
 }
@@ -66,7 +66,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 54, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line },
   name: { flex: 1, minWidth: 0 }, quantity: { width: 66, textAlign: 'right' }, unit: { width: 32 }, updated: { width: 50 },
   headText: { color: colors.muted, fontSize: 9, fontWeight: '700', textTransform: 'uppercase' },
-  cell: { color: colors.ink, fontSize: 12 }, exactQuantity: { fontSize: 10, fontVariant: ['tabular-nums'] }, product: { color: colors.ink, fontSize: 14, fontWeight: '700' }, archived: { color: colors.danger, fontSize: 11, marginTop: 2 },
+  cell: { color: colors.ink, fontSize: 12 }, exactQuantity: { color: colors.ink, fontSize: 10, textAlign: 'right', fontVariant: ['tabular-nums'] }, secondaryQuantity: { color: colors.muted, fontSize: 9, textAlign: 'right' }, product: { color: colors.ink, fontSize: 14, fontWeight: '700' }, archived: { color: colors.danger, fontSize: 11, marginTop: 2 },
 });
 function StockDetails({ id }: { id: string }) {
   const { api } = useCounts(); const nav = useInventoryNavigation(); const [cursor, setCursor] = useRememberedState(`inventory.stock.${id}.cursor`, '');
@@ -74,7 +74,7 @@ function StockDetails({ id }: { id: string }) {
   if (resource.loading) return <Loading label="Loading shelf breakdown…" />;
   if (resource.error || !resource.data) return <LoadError {...resource} />;
   const item = resource.data;
-  return <><Card><Heading>{item.name}</Heading><Heading>{quantityLabel(item.quantity, item.baseUnit)}</Heading>
+  return <><Card><Heading>{item.name}</Heading><Heading>{weightedQuantityLabel(item.quantity, item.quantityKg, item)}</Heading>{item.weightPerEachKg && item.quantity !== null ? <Body muted>≈ {quantityLabel(item.quantity, 'each')}</Body> : null}
       <Body muted>{item.countedOn ? `Counted for ${item.countedOn}` : 'No finalized count yet'}</Body>
       <Body muted>{item.updatedAt ? `Stock updated ${friendlyDate(item.updatedAt)}` : ''}</Body>
       <Body>Shelf amounts show the last count. Current totals include later stock changes.</Body>
@@ -82,8 +82,8 @@ function StockDetails({ id }: { id: string }) {
     </Card>
     <InventoryList>{item.locations.items.map(line => <InventoryItem key={line.id}
       title={line.shelfName}
-      value={quantityLabel(line.quantity, line.baseUnit)}
-      subtitle={entryLabel(line.entry, line)}
+      value={weightedQuantityLabel(line.quantity, line.quantityKg, line)}
+      subtitle={`${line.weightPerEachKg && line.quantity !== null ? `≈ ${quantityLabel(line.quantity, 'each')} · ` : ''}${entryLabel(line.entry, line)}`}
       detail={`${line.observedBy ? `Counted by @${line.observedBy}` : ''}${line.observedAt ? ` · ${friendlyDate(line.observedAt)}` : ''}`}
     />)}</InventoryList><Pages next={item.locations.nextCursor} cursor={cursor} setCursor={setCursor} />
   </>;

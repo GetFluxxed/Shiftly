@@ -373,3 +373,20 @@ test('invoice restoration retains authorized parents and drops receiving routes 
   assert.equal(savedRoute('/catalog', {inventoryTrail:trail}, actor())?.params?.inventoryTrail,
     JSON.stringify([{pathname:'/today'}]));
 });
+
+
+test('bounded checklist notes restore only against the original record version', async () => {
+  const storage = new MemoryStorage();
+  const controller = new WorkspaceController(storage, () => NOW);
+  await open(controller);
+  const initial = { sectionId: '', notes: { immediateAttention: '', uniformFollowUp: '', correctiveActions: '', delegatedTasks: '', handoff: '' },
+    tastings: Array.from({length: 3}, () => ({flavor: '', consistency: '', notes: ''})) };
+  const draft = { sectionId: 'follow-up', notes: Object.fromEntries(Object.keys(initial.notes).map(key => [key, '🍨'.repeat(2000)])),
+    tastings: Array.from({length: 3}, () => ({flavor: '🍨'.repeat(120), consistency: '🍨'.repeat(300), notes: '🍨'.repeat(600)})) };
+  controller.write('checklists.editor', draft, 'user:store:day:1', controller.getSnapshot().scope);
+  assert.equal(await controller.flush(), true);
+  const reopened = new WorkspaceController(storage, () => NOW);
+  await open(reopened);
+  assert.deepEqual(reopened.read('checklists.editor', initial, 'user:store:day:1'), draft);
+  assert.deepEqual(reopened.read('checklists.editor', initial, 'user:store:day:2'), initial);
+});

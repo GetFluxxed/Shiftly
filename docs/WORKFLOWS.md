@@ -64,6 +64,8 @@ Status: **Both** = available on both clients; **Mobile only** / **Browser only**
 | Read Heads Up | `crew.html`, `manager.html` | Today card, `heads-up` | Manager, crew, production roles | Both |
 | Edit Heads Up | `manager.html` dialog | Store → Heads Up | Manager role only | Both |
 | Account profile, password, sign out everywhere | `accounts.html` | Account | Any signed-in account | Both |
+| Daily manager walkthrough | — | Today → Checklists | Manager or owner; personal selected-store/day/walkthrough records only | Mobile only |
+| Completed checklist reports | — | Reports → Checklists | Manager or owner with `reports.view`; selected-store completions only | Mobile only |
 | Switch store | `accounts.html` | Account → Switch store; Today → Change store | Owner/admin with more than one authorized store | Both |
 | Team list, edit role/permissions, remove access | `accounts.html` People & permissions | Store → Team members → member | `memberships.manage`; role limits in [SECURITY.md](SECURITY.md#roles-and-capabilities) | Both |
 | Invite a new person / reissue code | `accounts.html` | Store → Build team → Invite; member → Reissue | `memberships.manage` | Both |
@@ -90,6 +92,130 @@ Status: **Both** = available on both clients; **Mobile only** / **Browser only**
 
 Heads Up is store staff communication. Owners and administrators can neither read
 nor edit it on either client (`backend/shiftly/stores/repository.py`).
+
+## Native daily manager checklist
+
+Managers and owners open Checklists from the sixth Today tile (Account remains
+available in the bottom navigation; no new tab is added). Each person has their
+own **Opening**, **Midday**, and **Closing** walkthroughs at the selected store
+for the phone's current local calendar day. A compact selector shows each one's
+progress or completion; every walkthrough uses the same current 31-item template.
+The daily template covers store walkthrough, food quality, uniform and appearance,
+manager tasks, gelato quality, and follow-up/accountability, including all 31 checkbox
+items, three tasting entries and notes. The selected walkthrough supplies the
+shift label; there is no free-text shift editor. The most recent successful save is
+retained on the server, including across an app restart. Another person's record
+is private while in progress, even within the same store.
+
+Checklist items can be checked and unchecked; section completion and overall
+progress use the same checked items. Notes and tasting entries are editable
+without requiring a checkbox to be complete. Focus/foreground and date changes
+refresh the current day. Save errors remain visible and retries use the original
+request identity for unchanged data; stale versions require a fresh read rather
+than overwriting another device's work. No offline checklist queue or inventory
+posting is included. Unsaved note/tasting drafts restore only against the original
+account/store/day/walkthrough/version; a newer server version discards the stale
+editor. Switching walkthroughs is blocked while an editor, confirmation or
+unresolved write is open; save or cancel the edit, or recover the write first.
+
+After all 31 checks are saved, **Complete checklist** asks for confirmation. This
+allows the manager to finish optional notes and tasting details before submission.
+Completion creates one immutable report and marks only the selected walkthrough
+complete. Opening completion leaves Midday and Closing available with independent
+checks and notes. They can be completed in any order. Submitted walkthroughs remain
+readable but cannot be edited or submitted again. The next local day starts three
+fresh walkthroughs. Pre-existing daily records remain available as **Earlier
+walkthrough**, without being relabeled or copied into one of the new shifts.
+
+Reports has three inbox options: Shift, Production, and **Checklists**. The last
+is available to managers and owners with `reports.view` at the selected store.
+It groups completed walkthroughs from that store by checklist date, newest date
+first, in one compact card per day. The date and report count appear once in the
+card header; divided rows underneath show Opening, Midday or Closing, manager
+and completion time. Tap a row to open the full checklist and notes.
+Opening/Midday/Closing are ordered within each visible date group. Lists remain
+bounded to 50 reports per page; a large date group can continue on the next page. Report details preserve the
+submitted checklist sections, note field labels and tasting entries; empty notes
+are omitted. Drafts remain private. These reports do not enter AI briefings or
+change inventory.
+
+## Native counts
+
+Count inventory keeps the existing compact list, search and entry modal. New
+counts use one observation per existing shelf placement, or one **Unassigned**
+line when no placement exists. There is no required BOH/FOH pass. The entry modal
+supports up to three amount sets, each with compact stacked **Container**,
+**Units** and **KG** inputs. Container uses a configured case, or the designated
+container when there is no case. Units uses the remaining configured sleeve or
+package options, with individual items available for `each` products. Captions
+show the container size and known package relationships. Unavailable input types
+stay disabled until the product has the necessary reference. The pencil, item
+weight and first shelf-assignment actions remain in the modal header.
+
+The plus action adds an optional set, up to two extras. Populated fields are saved
+as one ordered, flat list of at most nine atomic measurements; blank fields are
+omitted. Weighted `each` products support fractional items and kg. One saved
+amount, including explicit zero, completes a line; other uncounted lines block
+submission and posting.
+
+Count entry and review share the compact **Find a product** search bar. Name or
+SKU matches update as staff type, with a short delay and no search-button step.
+Clearing restores the full list, and a new review search starts at its first page.
+Each screen remembers its own search when staff navigate away and return.
+Review uses the same unboxed, separated rows as Count, with current quantity at
+the right and comparison details underneath. Back, Count options and the applicable
+Submit or Finalize action appear in the top toolbar.
+
+Older `back_front` counts remain readable with their previous required front
+behavior when explicitly requested through the legacy API. The current count UI
+does not offer a conversion action and never rewrites posted history.
+
+Count options stays available on an unfinished count and review. It offers the
+existing Add product flow to authorized catalog editors and cancellation to count
+approvers. Returning to the count incorporates new products and refreshes safe
+product setup changes. Products with saved observations retain their original
+package sizes and quantities; uncounted products receive updated sizes. Pending
+entries sync first. Review remains visible throughout with synced saved amounts.
+Cancel also preserves queued observations before closing the count and never
+requires discarding them merely because product setup changed.
+
+Within a draft count entry, catalog editors can choose **Edit amount** to open
+the existing measurement editor in the same sheet. Saving or cancelling returns
+to that entry with its typed quantity intact. Saved count entries sync before
+editing; after a product save, the count refreshes before accepting another
+quantity. Uncounted products can use the new size immediately. Products with any
+saved observation retain their original size for the whole count. If the product
+save succeeds but count refresh fails, **Retry count update** retries only the
+refresh; staff can still close the sheet and return later.
+
+The entry header keeps the same pencil icon beside its status. An item-based
+product also has the same weight icon for **Set/Edit item weight**, opening the
+measurement editor at its weight field. Once configured, the new amount rows accept
+individual items or kilograms and show kg with item equivalents, including fractions.
+Historical entries also retain their grams input. An
+eligible Unassigned entry has the same **Assign shelf** icon. Its searchable,
+paged picker uses existing shelves and returns to the same entry with typed input
+intact. Assigning does not complete an uncounted entry. Shelf writes are online,
+versioned and safely retryable; uncertain assignments require a count refresh
+before continuing, but the user can still close the modal.
+
+## Native Reports
+
+Reports uses a compact Shift/Production selector, a Write action in the page
+header, and a refresh icon beside each inbox heading. Report rows retain their
+store, date, author and status so reports remain identifiable in a short list.
+Reading a report or writing a shift report opens a bottom sheet on phones and a
+centered dialog on larger screens. Closing a detail returns to the same list
+position. Closing the writer keeps its device-scoped draft; Discard draft clears
+it. Sending locks dismissal, and an unconfirmed send still requires checking the
+inbox or with a manager before another submission. Submit-only staff enter the
+writer directly and close back to the page that opened Reports.
+
+Authorized production viewers open Forecast from the list for store history, or
+from a report for that report's forecast. The report and forecast share one dialog;
+closing a report forecast returns to its report. Opening or refreshing a forecast
+only reads existing information. Paid generation still requires an explicit
+Request forecast or Regenerate forecast action and the existing capabilities.
 
 ## Time Tracking device demo
 

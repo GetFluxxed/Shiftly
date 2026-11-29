@@ -20,7 +20,9 @@ export function CountHeading({ item }: { item: Count }) {
   return <Card><Heading>Count for {item.businessDate}</Heading><Pill label={{ draft: 'Counting in progress', review: 'Awaiting approval', posted: 'Finalized', cancelled: 'Cancelled' }[item.state]} />
     <Body>Product accounted for: {item.countedProducts}/{item.totalProducts}</Body><Body muted>Started by @{item.startedBy}</Body>
     {item.postedBy ? <Body muted>Finalized by @{item.postedBy}</Body> : null}
-    {item.configurationChanged ? <Notice message="Products or shelves changed during this count. An approver must cancel it and start a fresh count before stock can be updated." kind="error" /> : null}
+    {item.configurationChanged ? <Notice message={item.catalogProductsAvailable || item.catalogRefreshAvailable
+      ? 'Catalog changes will be applied after saved entries finish syncing.'
+      : 'Products or shelves changed incompatibly during this count. Use count options to cancel it.'} kind="error" /> : null}
   </Card>;
 }
 export function Search({ onSearch, persistenceKey, label = 'Find a product or SKU' }: { onSearch: (value: string) => void; persistenceKey: string; label?: string }) {

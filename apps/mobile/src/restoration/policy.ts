@@ -18,6 +18,7 @@ function authorizedRoute(path: string, actor: Actor): boolean {
   if (['/today', '/accounts'].includes(path)) return true;
   if (path === '/incoming' || path === '/invoices' || new RegExp(`^/invoices/${uuid}(/photo)?$`).test(path)) return canReceive;
   if (path === '/reports') return can('reports.view') || can('reports.submit');
+  if (path === '/checklists') return ['owner', 'manager'].includes(actor.role);
   if (path === '/store') return ['owner', 'manager'].includes(actor.role);
   if (path === '/time-tracking') return actor.role === 'owner';
   if (path === '/heads-up') return ['manager', 'crew', 'production'].includes(actor.role);

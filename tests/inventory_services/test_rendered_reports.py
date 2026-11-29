@@ -42,37 +42,42 @@ def test_reports_inbox_production_detail_and_advisory_forecast(page, native_inve
     expect(page.get_by_role('heading', name='Reports', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Report inbox', exact=True)).to_have_count(0)
     expect(page.get_by_role('button', name='Write a report', exact=True)).to_be_visible()
-    expect(page.get_by_role('button', name='Shift reports', exact=True)).to_be_visible()
+    expect(page.get_by_role('radio', name='Shift reports', exact=True)).to_be_visible()
 
     page.get_by_role('button', name='Write a report', exact=True).click()
-    expect(page.get_by_role('button', name='Back to reports', exact=True)).to_be_visible()
-    page.get_by_role('button', name='Back to reports', exact=True).click()
-    page.get_by_role('button', name='Production reports', exact=True).click()
-    expect(page.get_by_role('heading', name='Production forecast', exact=True)).to_be_visible()
+    expect(page.get_by_test_id('report-composer-modal')).to_be_visible()
+    page.get_by_role('button', name='Close report writer', exact=True).click()
+    page.get_by_role('radio', name='Production reports', exact=True).click()
+    expect(page.get_by_role('heading', name='Production reports', exact=True)).to_be_visible()
     page.get_by_role('button', name='Show forecast', exact=True).click()
+    forecast = page.get_by_test_id('production-forecast-modal')
+    expect(forecast.get_by_role('heading', name='Production forecast', exact=True)).to_be_visible()
     expect(page.get_by_text('Forecasts need at least 7 production days.', exact=False)).to_be_visible()
     expect(page.get_by_text('2026-09-30 · Pistachio base · 2 batches', exact=True)).to_be_visible()
     expect(page.get_by_text('Cocoa powder · used 2.02 kg · available 2.02 kg', exact=True)).to_be_visible()
     assert requests == ['GET']  # Opening the view must never enqueue paid work.
+    forecast.get_by_role('button', name='Close forecast', exact=True).click()
 
-    row = page.get_by_role('button', name='2026-09-29, 1 flavors, 2 batches', exact=False)
+    row = page.get_by_role('button', name='first, 2026-09-29, 1 flavors, 2 batches', exact=False)
     expect(row).to_be_visible()
     row.click()
-    expect(page.get_by_role('heading', name='Flavors and batches', exact=True)).to_be_visible()
+    detail = page.get_by_test_id('production-report-modal')
+    expect(detail.get_by_role('heading', name='Production report', exact=True)).to_be_visible()
+    expect(detail.get_by_role('heading', name='Flavors and batches', exact=True)).to_be_visible()
     expect(page.get_by_text('Pistachio base', exact=True)).to_be_visible()
     expect(page.get_by_text('2 batches', exact=True)).to_be_visible()
     expect(page.get_by_role('heading', name='Ingredient deductions', exact=True)).to_be_visible()
 
     for width in (320, 768, 1024, 1440):
         page.set_viewport_size({'width': width, 'height': 900})
-        expect(page.get_by_role('heading', name='Production forecast', exact=True)).to_be_visible()
+        expect(page.get_by_role('heading', name='Production report', exact=True)).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
 
 
 def test_reports_accepts_real_read_only_forecast_envelope(page, native_inventory):
     url, _ = native_inventory
     page.goto(url + '/reports')
-    page.get_by_role('button', name='Production reports', exact=True).click()
+    page.get_by_role('radio', name='Production reports', exact=True).click()
     page.get_by_role('button', name='Show forecast', exact=True).click()
     expect(page.get_by_role('button', name='Refresh forecast', exact=True)).to_be_visible()
     expect(page.get_by_text('response could not be verified', exact=False)).to_have_count(0)

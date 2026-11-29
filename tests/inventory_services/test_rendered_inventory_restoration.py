@@ -5,6 +5,7 @@ device scroll restoration remains a separate acceptance check.
 """
 from playwright.sync_api import expect
 
+from tests.inventory_services.test_counts import back_line
 from tests.inventory_services.test_counts import fields, setup_stock, start
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 
@@ -54,7 +55,7 @@ def test_count_entry_draft_survives_resume_and_new_server_line_discards_it(page,
     url, inventory = native_inventory
     setup_stock(inventory)
     count = start(inventory)
-    line = inventory.counts.lines(inventory.tokens["owner"], count["id"])["items"][0]
+    line = back_line(inventory, count["id"])
 
     page.goto(url)
     page.get_by_role("button", name="Begin Count", exact=True).click()

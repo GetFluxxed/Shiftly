@@ -1,6 +1,6 @@
 # Shiftly database
 
-Updated 2026-10-25. PostgreSQL is the system of record. The applied schema is
+Updated 2026-11-28. PostgreSQL is the system of record. The applied schema is
 defined by immutable files in `migrations/`; code and this summary do not replace
 those files.
 Local development, CI and rehearsals use PostgreSQL 16. The hosted database is
@@ -9,7 +9,7 @@ owner-reported as PostgreSQL 18, and that version has not been rehearsed; see
 
 ## Migration history
 
-Migrations `001` through `030` are present and must run in filename order.
+Migrations `001` through `037` are present and must run in filename order.
 
 | Range | Purpose |
 | --- | --- |
@@ -29,6 +29,13 @@ Migrations `001` through `030` are present and must run in filename order.
 | 028 | store-scoped invoice drafts and line snapshots; immutable closed history, no stock posting |
 | 029 | private invoice image jobs, leases, provenance and idempotent upload request mapping |
 | 030 | permit explicit owner stock-reset movements without rewriting existing rows or weakening history guards |
+| 031 | separate back/front observations for new counts; preserve earlier single-pass evidence and allow guarded draft adoption |
+| 032 | permit guarded draft catalog reconciliation; preserve observed conversion references and invalidate old line versions when unobserved references change |
+| 033 | retain weighted-each catalog reference and observed mass without changing canonical stock units |
+| 034 | permit only a guarded first shelf assignment on an unassigned draft observation |
+| 035 | personal daily manager checklists and scoped mutation replay records; independent of inventory |
+| 036 | nullable completion metadata and immutable report snapshots on personal checklists; preserves existing drafts |
+| 037 | independent Opening/Midday/Closing identities and date-ordered report inbox; preserves prior records as `daily` |
 
 Never edit an applied migration. Add the next numbered migration and document
 forward recovery. Back up valuable data before migration and rehearse fresh setup,
@@ -62,6 +69,21 @@ upgrade/data preservation, and recovery with disposable databases.
   request tables prevent duplicate posting.
 - Forecast records, jobs, and request keys are store scoped. Forecast output is
   advisory and does not mutate balances.
+- `daily_manager_checklists` owns one personal record per store, named account,
+  explicit calendar date and walkthrough kind. A composite business/store foreign key protects
+  tenant scope. The draft contains bounded checkbox, shift, note and tasting
+  content, a version, template version and last-saved actor/timestamp.
+  `daily_manager_checklist_requests` links to that same business/store/account/day/kind,
+  recording request fingerprints and exact committed responses. A write
+  checks fresh selected-store authority, serializes against concurrent mutation,
+  and commits the new optimistic version and replay record together. Blank reads
+  do not insert rows. Completion stores a report ID, completion time and immutable
+  template/data snapshot on the same personal row, atomically with its new version
+  and replay record. Completed rows reject later editing. Report lists use a bounded
+  store-scoped date/completion index. Migration 037 marks existing records and
+  replay links `daily` without changing original columns or immutable snapshots.
+  New kinds are `opening`, `midday`, and `closing`; new `daily` inserts are rejected.
+  Stock and legacy shift-report tables are unaffected.
 
 Foreign keys and composite business/store constraints prevent cross-scope links.
 Application authorization remains required; a foreign key alone is not access
@@ -75,6 +97,14 @@ are `each`, `g`, and `kg`; package and container labels may also record `lb`
 (migration 024), but stored amounts are canonical base-unit values. Exact `NUMERIC`
 arithmetic is authoritative; clients send decimal strings. Package/container sizes
 describe conversion or a full container, not current stock.
+
+Migration 033 adds nullable `weight_per_each_kg` to catalog/count-product records
+and `quantity_kg` to count observations. Existing rows remain null without changing
+their quantities. Weighted item stock stays in `each`; submitted mass is preserved
+separately with nine decimal places and a 24-digit integer bound. Migration 034
+allows only an explicit first shelf assignment on an Unassigned draft observation;
+the guard requires an active matching placement and unchanged measurement evidence.
+Both migrations are additive and leave completed history intact.
 
 The first posted count establishes a balance without inventing a prior zero.
 Uncounted differs from explicitly counted zero. All required count lines must be
@@ -104,6 +134,19 @@ constraints only and preserves existing quantities and history. Once reset recor
 exist, retain their movement kind and zero-result constraint even if the temporary
 button and endpoint are retired. Do not roll back by deleting reset history or
 restoring the older kind constraint over those records.
+
+Apply migration 036 before serving checklist completion/report endpoints. It adds
+nullable completion fields; existing drafts and mutation history are preserved.
+Back up and rehearse restoration before upgrading a populated database. Recovery
+should keep completed snapshots and their immutability guard: do not delete
+completed reports or rewrite them into editable drafts as a rollback shortcut.
+
+Apply migration 037 before serving the shift-selector API. It widens checklist
+identity and the replay foreign key to include walkthrough kind. Preserve existing
+`daily` drafts, reports and request history; do not duplicate them into the new
+shifts. Once multiple walkthroughs exist for one day, an older one-record-per-day
+application cannot safely interpret them. Prefer a forward fix with the widened
+identity and immutable report snapshots retained.
 
 Hosted backup availability, restore timing, migration rehearsal, and the contents
 of any production database are operational evidence and are not asserted here.

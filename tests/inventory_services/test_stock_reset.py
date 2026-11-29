@@ -5,6 +5,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.inventory.movements import MovementRepository
 from backend.shiftly.production.service import ProductionService
@@ -32,7 +33,9 @@ def stocked_product(inventory, *, amount='13250.000001', unit='g', name='Reset p
     count = inventory.counts.start(inventory.tokens['owner'],fields(inventory,businessDate='2026-10-29'))
     existing = {item['productId']:item['quantity'] for item in inventory.counts.stock(inventory.tokens['owner'])['items']}
     for line in inventory.counts.lines(inventory.tokens['owner'],count['id'])['items']:
-        if line['productId'] == product['id']:
+        if line['area'] == 'front':
+            line_amount,line_unit = '0',line['baseUnit']
+        elif line['productId'] == product['id']:
             line_amount,line_unit = amount,unit
         elif line['baseUnit'] == 'kg':
             line_amount,line_unit = format((Decimal(existing[line['productId']])*1000).normalize(),'f'),'g'
@@ -94,9 +97,10 @@ def test_reset_owner_only_selected_store_idempotency_and_api(inventory):
     inventory.service.place(inventory.second,second_shelf['id'],product['id'],
                             second_fields(version=second_shelf['version'],active=True))
     second_count = inventory.counts.start(inventory.second,second_fields(businessDate='2026-10-29'))
-    second_line = inventory.counts.lines(inventory.second,second_count['id'])['items'][0]
+    second_line = back_line(inventory,second_count['id'],token=inventory.second)
     second_saved = inventory.counts.save(inventory.second,second_count['id'],second_line['id'],
         second_fields(version=second_line['version'],entry={'mode':'total','amount':'7','unit':'kg'}))
+    second_saved['count'] = complete_front_zero(inventory,second_saved['count'],token=inventory.second,store=inventory.stores[1])
     second_reviewed = inventory.counts.transition(inventory.second,second_count['id'],'review',
         second_fields(version=second_saved['count']['version']))
     inventory.counts.transition(inventory.second,second_count['id'],'post',
@@ -195,9 +199,10 @@ def test_reset_blocks_old_production_reversal_but_allows_post_reset_reversal(inv
 
     # Establish stock after the barrier, then a later production entry remains reversible.
     count = inventory.counts.start(inventory.tokens['owner'],fields(inventory,businessDate='2026-10-30'))
-    line = inventory.counts.lines(inventory.tokens['owner'],count['id'])['items'][0]
+    line = back_line(inventory,count['id'])
     saved = inventory.counts.save(inventory.tokens['owner'],count['id'],line['id'],
         fields(inventory,version=line['version'],entry={'mode':'total','amount':'10','unit':'kg'}))
+    saved['count'] = complete_front_zero(inventory,saved['count'])
     reviewed = inventory.counts.transition(inventory.tokens['owner'],count['id'],'review',fields(inventory,version=saved['count']['version']))
     inventory.counts.transition(inventory.tokens['owner'],count['id'],'post',fields(inventory,version=reviewed['version']))
     later = submit()
@@ -262,11 +267,13 @@ def test_upgrade_030_preserves_029_history_and_guards_reset_ledger(empty_databas
         balance = connection.execute('SELECT * FROM inventory_stock_balances').fetchall()
         count_metadata = connection.execute('SELECT * FROM inventory_counts').fetchall()
 
-    assert migrate(connect) == ['030_stock_reset_movements.sql']
+    assert migrate(connect) == [path.name for path in sorted(MIGRATIONS.glob('*.sql')) if path.name >= '030_']
     with connect() as connection:
         assert connection.execute('SELECT * FROM inventory_stock_movements').fetchall() == history
         assert connection.execute('SELECT * FROM inventory_stock_balances').fetchall() == balance
-        assert connection.execute('SELECT * FROM inventory_counts').fetchall() == count_metadata
+        upgraded_counts = connection.execute('SELECT * FROM inventory_counts').fetchall()
+        assert [row[:len(count_metadata[0])] for row in upgraded_counts] == count_metadata
+        assert all(row[-1] == 'single' for row in upgraded_counts)
         reset_id,reset_movement = str(uuid4()),str(uuid4())
         connection.execute("""INSERT INTO inventory_stock_movements
             (id,business_id,store_id,product_id,base_unit,kind,source_id,quantity_before,quantity_after,version,actor_user_id)

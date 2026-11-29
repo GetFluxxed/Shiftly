@@ -3,6 +3,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.runtime.migrate import MIGRATIONS, migrate
 
@@ -52,8 +53,9 @@ def test_other_store_quantity_never_becomes_the_new_store_baseline(inventory):
     i=inventory
     p=product(i,'Shared catalog','CAT-SHARED')
     second=i.counts.start(i.second,fields(i,i.stores[1],businessDate='2026-09-25'))
-    second_line=i.counts.lines(i.second,second['id'])['items'][0]
+    second_line=back_line(i,second['id'],token=i.second)
     saved=i.counts.save(i.second,second['id'],second_line['id'],fields(i,i.stores[1],version=1,entry={'mode':'total','amount':'9','unit':'kg'}))
+    saved['count']=complete_front_zero(i,saved['count'],token=i.second,store=i.stores[1])
     reviewed=i.counts.transition(i.second,second['id'],'review',fields(i,i.stores[1],version=saved['count']['version']))
     i.counts.transition(i.second,second['id'],'post',fields(i,i.stores[1],version=reviewed['version']))
     first=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25'))
@@ -70,8 +72,8 @@ def test_legacy_draft_append_preserves_existing_evidence_and_is_idempotent(inven
     live_scope=repository.scope
     with monkeypatch.context() as patch:
         patch.setattr(repository,'scope',lambda connection,actor: [row for row in live_scope(connection,actor) if str(row['product_id'])==original['id']])
-        count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25'))
-    line=i.counts.lines(i.tokens['owner'],count['id'])['items'][0]
+        count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25',workflow='back_front'))
+    line=back_line(i,count['id'])
     saved=save_zero(i,i.tokens['owner'],count,line)
     detail=i.counts.detail(i.tokens['owner'],count['id'])
     assert detail['configurationChanged'] is True and detail['catalogProductsAvailable'] is True
@@ -79,10 +81,11 @@ def test_legacy_draft_append_preserves_existing_evidence_and_is_idempotent(inven
         before=db.execute('''SELECT l.id,l.version,l.quantity,l.entry,l.observed_by,l.observed_at,
             p.previous_quantity,p.previous_count_id,p.previous_stock_version
             FROM inventory_count_lines l JOIN inventory_count_products p USING(count_id,product_id)
-            WHERE l.count_id=%s AND l.product_id=%s''',(count['id'],original['id'])).fetchone()
+            WHERE l.count_id=%s AND l.product_id=%s AND l.area='back'
+            ''',(count['id'],original['id'])).fetchone()
     body=fields(i,version=saved['count']['version'])
     result=i.counts.include_catalog(i.tokens['owner'],count['id'],body)
-    assert result['addedProducts']==1 and result['addedLines']==1
+    assert result['addedProducts']==1 and result['addedLines']==2
     assert result['configurationChanged'] is False and result['catalogProductsAvailable'] is False
     assert i.counts.include_catalog(i.tokens['owner'],count['id'],body)==result
     endpoint=i.client.post(f"/api/mobile/inventory/counts/{count['id']}/include-catalog",
@@ -92,14 +95,15 @@ def test_legacy_draft_append_preserves_existing_evidence_and_is_idempotent(inven
         after=db.execute('''SELECT l.id,l.version,l.quantity,l.entry,l.observed_by,l.observed_at,
             p.previous_quantity,p.previous_count_id,p.previous_stock_version
             FROM inventory_count_lines l JOIN inventory_count_products p USING(count_id,product_id)
-            WHERE l.count_id=%s AND l.product_id=%s''',(count['id'],original['id'])).fetchone()
+            WHERE l.count_id=%s AND l.product_id=%s AND l.area='back'
+            ''',(count['id'],original['id'])).fetchone()
     assert after==before
     appended=[item for item in i.counts.lines(i.tokens['owner'],count['id'])['items'] if item['productId']==added['id']]
-    assert len(appended)==1 and appended[0]['quantity'] is None
+    assert len(appended)==2 and all(line['quantity'] is None for line in appended)
     denied('conflict',lambda:i.counts.transition(i.tokens['owner'],count['id'],'review',fields(i,version=result['version'])))
 
 
-def test_catalog_append_rejects_mutated_scope_wrong_access_and_closed_history(inventory,monkeypatch):
+def test_catalog_append_reconciles_metadata_but_rejects_wrong_access_and_closed_history(inventory,monkeypatch):
     i=inventory
     original=product(i,'Original','CAT-MUTATE')
     product(i,'Added later','CAT-NEW')
@@ -108,11 +112,13 @@ def test_catalog_append_rejects_mutated_scope_wrong_access_and_closed_history(in
         patch.setattr(repository,'scope',lambda connection,actor: [row for row in live_scope(connection,actor) if str(row['product_id'])==original['id']])
         count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25'))
     i.service.edit_product(i.tokens['owner'],original['id'],fields(i,name='Mutated',sku='CAT-MUTATED',version=original['version']))
-    assert i.counts.detail(i.tokens['owner'],count['id'])['catalogProductsAvailable'] is False
-    denied('conflict',lambda:i.counts.include_catalog(i.tokens['owner'],count['id'],fields(i,version=count['version'])))
+    detail=i.counts.detail(i.tokens['owner'],count['id'])
+    assert detail['catalogProductsAvailable'] is True and detail['catalogRefreshAvailable'] is True
     denied('forbidden',lambda:i.counts.include_catalog(i.tokens['crew'],count['id'],fields(i,version=count['version'])))
     denied('not_found',lambda:i.counts.include_catalog(i.second,count['id'],fields(i,i.stores[1],version=count['version'])))
-    cancelled=i.counts.transition(i.tokens['owner'],count['id'],'cancel',fields(i,version=count['version']))
+    reconciled=i.counts.include_catalog(i.tokens['owner'],count['id'],fields(i,version=count['version']))
+    assert reconciled['addedProducts']==1 and reconciled['refreshedProducts']==1
+    cancelled=i.counts.transition(i.tokens['owner'],count['id'],'cancel',fields(i,version=reconciled['version']))
     denied('conflict',lambda:i.counts.include_catalog(i.tokens['owner'],count['id'],fields(i,version=cancelled['version'])))
     with pytest.raises(psycopg.errors.CheckViolation),i.connect() as db:
         db.execute("UPDATE inventory_counts SET configuration_hash=%s WHERE id=%s",('0'*64,count['id']))
@@ -122,10 +128,11 @@ def test_include_catalog_rejects_stale_version_and_review_count(inventory):
     i=inventory
     product(i,'Complete catalog','CAT-COMPLETE')
     count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-25'))
-    line=i.counts.lines(i.tokens['owner'],count['id'])['items'][0]
+    line=back_line(i,count['id'])
     saved=save_zero(i,i.tokens['owner'],count,line)
     denied('conflict',lambda:i.counts.include_catalog(
         i.tokens['owner'],count['id'],fields(i,version=count['version'])))
+    saved['count']=complete_front_zero(i,saved['count'])
     reviewed=i.counts.transition(i.tokens['owner'],count['id'],'review',
                                   fields(i,version=saved['count']['version']))
     denied('conflict',lambda:i.counts.include_catalog(
@@ -199,7 +206,12 @@ def test_upgrade_025_preserves_populated_count_evidence_and_tightly_guards_hash_
     assert migrate(connect)==[path.name for path in sorted(MIGRATIONS.glob('*.sql')) if path.name>='025_']
     with connect() as db:
         for table,rows in evidence.items():
-            assert db.execute(f'SELECT * FROM {table} ORDER BY 1,2,3').fetchall()==rows
+            upgraded=db.execute(f'SELECT * FROM {table} ORDER BY 1,2,3').fetchall()
+            assert [row[:len(rows[0])] for row in upgraded]==rows
+            if table == 'inventory_counts':
+                assert db.execute('SELECT array_agg(workflow ORDER BY id) FROM inventory_counts').fetchone()[0] == ['single','single']
+            if table == 'inventory_count_lines':
+                assert db.execute('SELECT array_agg(area ORDER BY id) FROM inventory_count_lines').fetchone()[0] == ['single','single']
     assert migrate(connect)==[]
     with connect() as db:
         db.execute("UPDATE inventory_counts SET configuration_hash=%s,version=version+1 WHERE id=%s",

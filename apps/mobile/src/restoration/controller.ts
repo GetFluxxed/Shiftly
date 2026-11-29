@@ -4,9 +4,9 @@ import { savedRoute, workspaceScope, type SavedRoute } from './policy';
 
 const lifetime = 7 * 24 * 60 * 60 * 1000;
 const maxEntries = 100;
-// Reviewed invoice lines and the bounded local time-tracking demo need a larger
-// checkpoint. Neither entry stores images, credentials, or authoritative records.
-const entryLimit = (key: string) => key === 'timeTracking.demo' || /^receiving\.invoice\.[0-9a-f-]{36}$/i.test(key) ? 40_000 : 12_000;
+// Reviewed invoice lines, checklist notes and the bounded time-tracking demo
+// need larger checkpoints. These contain UI drafts, never credentials or images.
+const entryLimit = (key: string) => key === 'timeTracking.demo' || key === 'checklists.editor' || /^receiving\.invoice\.[0-9a-f-]{36}$/i.test(key) ? 40_000 : 12_000;
 type Entry = { value: unknown; baseline: string; at: number };
 type Document = { version: 1; scope: string; at: number; route: SavedRoute | null; entries: Record<string, Entry> };
 type State = { ready: boolean; scope: string | null; resume: number; route: SavedRoute | null; message: string | null };

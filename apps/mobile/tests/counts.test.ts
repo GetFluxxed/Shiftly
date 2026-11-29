@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { entryTotal, entryLabel } from '../src/inventory/counts/measurements';
-import { countsApi, stockResetUncertainMessage } from '../src/inventory/counts/api';
+import { entryKgTotal, entryTotal, entryLabel, weightedQuantityLabel } from '../src/inventory/counts/measurements';
+import { countsApi, parseCountLine, stockResetUncertainMessage } from '../src/inventory/counts/api';
 import { MutationIdentity, type Request } from '../src/inventory/api';
 const product = { productId: '11111111-1111-4111-8111-111111111111', name: 'White Quella', sku: '000184', baseUnit: 'kg' as const, containerAmount: '6' };
 const count = { id: product.productId, storeId: 1, businessDate: '2026-09-25', state: 'draft', version: 1,
@@ -24,6 +24,27 @@ test('individual items require whole quantities', () => {
   const item = { ...product, baseUnit: 'each' as const, containerAmount: '12' };
   assert.equal(entryTotal({ mode: 'total', amount: '1.5', unit: 'each' }, item), null);
   assert.equal(entryTotal({ mode: 'containers', fullContainers: 2, partialAmount: '3', partialUnit: 'each' }, item), '27');
+});
+test('weighted items convert mass and fractional equivalents exactly', () => {
+  const item = { ...product, baseUnit: 'each' as const, containerAmount: '12', weightPerEachKg: '0.1' };
+  assert.equal(entryTotal({ mode: 'total', amount: '4.5', unit: 'each' }, item), '4.5');
+  assert.equal(entryKgTotal({ mode: 'total', amount: '4.5', unit: 'each' }, item), '0.45');
+  assert.equal(entryTotal({ mode: 'total', amount: '0.45', unit: 'kg' }, item), '4.5');
+  assert.equal(entryKgTotal({ mode: 'total', amount: '450', unit: 'g' }, item), '0.45');
+  assert.equal(entryTotal({ mode: 'total', amount: '4.123456789', unit: 'each' }, item), '4.123456789');
+  assert.equal(entryKgTotal({ mode: 'total', amount: '0.0000005', unit: 'g' }, item), '0.000000001');
+  assert.equal(entryTotal({ mode: 'total', amount: '0.0000006', unit: 'g' }, item), '0.00000001');
+  assert.equal(entryKgTotal({ mode: 'total', amount: '0.0000004', unit: 'g' }, item), null);
+  assert.equal(entryTotal({ mode: 'total', amount: '1.1234567', unit: 'kg' }, product), null);
+  assert.equal(weightedQuantityLabel('4.5', '0.45', item), '0.45 kg');
+});
+test('weighted package partials retain entered mass and reject rounded nonzero zero', () => {
+  const option={ id:'22222222-2222-4222-8222-222222222222', productId:product.productId, name:'Tray', amount:'10', kind:'container' as const, active:true, version:1,isDefault:false,containedPackageId:null,containedCount:null,barcodes:[] };
+  const item = { ...product, baseUnit: 'each' as const, containerAmount: '12', weightPerEachKg: '0.1', packages:[option] };
+  const entry = { mode:'packages' as const, packages:[{ packageId:option.id, count:2 }], partialAmount:'250', partialUnit:'g' as const };
+  assert.equal(entryTotal(entry, item), '22.5');
+  assert.equal(entryKgTotal(entry, item), '2.25');
+  assert.equal(entryTotal({ mode:'total', amount:'0.000000001', unit:'g' }, { ...item, weightPerEachKg:'999999999' }), null);
 });
 test('historical entry description uses the captured container reference', () => {
   assert.equal(entryLabel({ mode: 'containers', fullContainers: 2, partialAmount: '1250', partialUnit: 'g' }, product), '2 full × 6 kg + 1250 g net partial');
@@ -65,6 +86,49 @@ test('count requests reuse an identity after an uncertain response', async () =>
   await assert.rejects(api.start('2026-09-25', identity));
   await api.start('2026-09-25', identity);
   assert.deepEqual(calls[0], calls[1]);
+  assert.equal((calls[0]?.body as { workflow?: string }).workflow, 'single');
+});
+test('shelf assignment carries both reviewed versions and store scope', async () => {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const line = { ...product, id: '22222222-2222-4222-8222-222222222222', shelfId: null, shelfName: 'Unassigned', quantity: null, entry: null, version: 3, observedAt: null, observedBy: null, area: 'back' as const };
+  const shelfId = '33333333-3333-4333-8333-333333333333';
+  const api = countsApi(async <T>(path: string, options?: Parameters<Request>[1]) => { calls.push({ path, body: options?.body as Record<string, unknown> }); return { line: { ...line, shelfId, shelfName: 'Walk-in', version: 4 }, count: { ...count, version: 2 } } as T; });
+  await api.assignShelf(count as never, line, shelfId, new MutationIdentity());
+  assert.equal(calls[0]?.path, `/inventory/counts/${count.id}/lines/${line.id}/assign-shelf`);
+  const body = calls[0]!.body;
+  assert.deepEqual({ version: body.version, countVersion: body.countVersion, shelfId: body.shelfId, expectedStoreId: body.expectedStoreId }, { version: 3, countVersion: 1, shelfId, expectedStoreId: 1 });
+});
+test('legacy count payloads default to single pass while malformed two-pass summaries fail closed', async () => {
+  const legacyPayload = { ...count };
+  const legacy = await countsApi(request(legacyPayload)).detail(product.productId);
+  assert.equal(legacy.workflow, 'single');
+  assert.equal(legacy.frontTotalLines, 0);
+  const { workflow: _workflow, backTotalLines: _backTotal, backCountedLines: _backCounted,
+    frontTotalLines: _frontTotal, frontCountedLines: _frontCounted, ...unextended } = legacy;
+  await assert.rejects(countsApi(request({ ...unextended, workflow: 'back_front' })).detail(product.productId));
+  const twoPass = await countsApi(request({ ...count, workflow: 'back_front', totalLines: 2,
+    backTotalLines: 1, backCountedLines: 0, frontTotalLines: 1, frontCountedLines: 0 })).detail(product.productId);
+  assert.equal(twoPass.workflow, 'back_front');
+  await assert.rejects(countsApi(request({ ...twoPass, frontTotalLines: 2 })).detail(product.productId));
+  await assert.rejects(countsApi(request({ ...twoPass, countedLines: 1, backCountedLines: 0, frontCountedLines: 0 })).detail(product.productId));
+  await assert.rejects(countsApi(request({ ...legacy, backTotalLines: 1 })).detail(product.productId));
+});
+test('front count lines require the aggregate Front location', () => {
+  const base = { ...product, id: '22222222-2222-4222-8222-222222222222', shelfId: null, shelfName: 'Front',
+    quantity: null, entry: null, version: 1, observedAt: null, observedBy: null, area: 'front' };
+  assert.equal(parseCountLine(base).area, 'front');
+  assert.throws(() => parseCountLine({ ...base, shelfName: 'Walk-in' }));
+  assert.throws(() => parseCountLine({ ...base, shelfId: '33333333-3333-4333-8333-333333333333' }));
+});
+test('weighted count snapshots validate weight scope and preserve measured mass', () => {
+  const base = { ...product, baseUnit: 'each' as const, weightPerEachKg: '0.1', id: '22222222-2222-4222-8222-222222222222', shelfId: null, shelfName: 'Front',
+    quantity: '4.5', quantityKg: '0.45', entry: { mode: 'total', amount: '450', unit: 'g' }, version: 1, observedAt: null, observedBy: null, area: 'front' };
+  assert.equal(parseCountLine(base).quantityKg, '0.45');
+  assert.equal(parseCountLine({ ...base, quantityKg: '123456789012345678901234.123456789' }).quantityKg, '123456789012345678901234.123456789');
+  assert.throws(() => parseCountLine({ ...base, baseUnit: 'kg' }));
+  assert.throws(() => parseCountLine({ ...base, weightPerEachKg: '0' }));
+  assert.throws(() => parseCountLine({ ...base, quantityKg: 'not-mass' }));
+  assert.throws(() => parseCountLine({ ...base, quantityKg: '1234567890123456789012345' }));
 });
 test('unknown balances remain null and measured zeros remain zero', async () => {
   const base = { ...product, active: true, countId: null, countedOn: null, updatedAt: null };

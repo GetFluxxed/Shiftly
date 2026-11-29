@@ -13,7 +13,7 @@ export interface OfflineLineRecord {
   conflict: string | null;
 }
 export interface StoredOfflineCount {
-  owner: CountOwner; count: Count; lines: OfflineLineRecord[]; preparedAt: number; storageGeneration: string;
+  owner: CountOwner; count: Count; lines: OfflineLineRecord[]; preparedAt: number; storageGeneration: string; snapshotVersion: number;
 }
 export interface OfflineCountStorage {
   loadActive(owner: CountOwner): Promise<StoredOfflineCount | null>;
@@ -21,6 +21,7 @@ export interface OfflineCountStorage {
   prepare(owner: CountOwner, count: Count, lines: CountLine[], preparedAt: number): Promise<StoredOfflineCount>;
   writeLine(owner: CountOwner, countId: string, storageGeneration: string, line: OfflineLineRecord): Promise<void>;
   writeCount(owner: CountOwner, count: Count): Promise<void>;
+  advanceSnapshotVersion(owner: CountOwner, countId: string, storageGeneration: string, fromVersion: number, toVersion: number): Promise<void>;
 }
 
 export interface OfflineCountRuntime {
@@ -29,6 +30,7 @@ export interface OfflineCountRuntime {
   revalidate(): Promise<void>;
   authorizeOffline(countId: string): Promise<void>;
   canIncludeCatalog?(): boolean;
+  canEnableTwoPass?(): boolean;
 }
 
 export interface OfflineCountSnapshot {
@@ -38,6 +40,8 @@ export interface OfflineCountSnapshot {
   pendingLineIds: string[];
   conflicts: Record<string, string>;
   syncing: boolean;
+  adopting: boolean;
+  cancelling: boolean;
   error: string | null;
   preparedAt: number | null;
 }

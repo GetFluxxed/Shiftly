@@ -16,11 +16,11 @@ export function CountSyncControl() {
   const task = useTask();
   const pending = queue.pendingLineIds.length > 0;
   const conflicts = Object.keys(queue.conflicts);
-  const incomplete = !!queue.count && (queue.count.totalLines > queue.lines.length || !!queue.count.catalogProductsAvailable);
+  const incomplete = !!queue.count && (queue.count.totalLines > queue.lines.length || !!queue.count.catalogProductsAvailable || !!queue.count.catalogRefreshAvailable);
   const waiting = pending || incomplete || queue.syncing || !!queue.error || queue.status !== 'ready';
   const resolve = (lineId: string, choice: 'local' | 'server') => Alert.alert(
     choice === 'local' ? 'Replace the saved count?' : 'Discard your queued count?',
-    choice === 'local' ? 'Your amount will replace the latest entry for this product and shelf.'
+    choice === 'local' ? 'Your amount will replace the latest entry. If package details changed, the exact measured total shown here will be kept.'
       : 'Your queued amount will be removed. The server’s latest count will be kept.',
     [{ text: 'Cancel', style: 'cancel' }, { text: choice === 'local' ? 'Use my count' : 'Use server count',
       style: choice === 'server' ? 'destructive' : 'default',
@@ -39,7 +39,7 @@ export function CountSyncControl() {
           disabled={task.pending} onPress={() => setOpen(false)} style={styles.icon}><Ionicons name="close" size={24} color={colors.primary} /></Pressable></View>
         <ScrollView contentContainerStyle={styles.content}>
           <Body>{pending ? 'Your entries are saved on this device. Keep Shiftly open with a connection to sync them before review.'
-            : incomplete ? 'Connect to load the additional catalog products. Your saved entries are safe.' : 'Every saved entry has reached Shiftly.'}</Body>
+            : incomplete ? 'Connect to refresh product details and load new products. Your saved entries are safe.' : 'Every saved entry has reached Shiftly.'}</Body>
           <Notice message={task.error || queue.error} kind="error" />
           {conflicts.slice(offset, offset + 40).map(id => {
             const line = queue.lines.find(item => item.id === id);

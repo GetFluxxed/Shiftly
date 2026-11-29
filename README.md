@@ -20,19 +20,27 @@ Implemented in the current source:
 - individual invitation-based accounts, opaque revocable sessions, business/store
   memberships, and owner/admin/manager/production/crew policy;
 - native sign-in, reporting, Heads Up, team and owner administration;
+- personal Opening, Midday and Closing walkthroughs with 31 interactive checks, follow-up notes
+  and a three-flavor tasting log, with completed walkthroughs in the report inbox;
 - an owner-operated [Time Tracking demo](docs/workstreams/time-tracking-demo.md)
   with named crew, clock-in/out history, independent 3:30 / 5:30 timers, and compact
   rosters with member detail modals for larger teams; each member modal also has
   separate 10-minute and 30-minute break countdowns;
 - a business catalog, store shelves, package definitions, barcode lookup/capture,
   stock balances and movement history;
-- reviewed whole-store counts with draft, review, and posting transitions;
+- reviewed whole-store counts with one observation per existing shelf placement
+  or Unassigned line, additive amount entry, and draft, review, and posting
+  transitions; safe draft catalog refresh preserves saved quantities while adding
+  products and completing uncounted setup, including full-container amount editing
+  within the count-entry sheet;
+- weighted item counts with kg/item equivalents, editable per-item weights and
+  direct first shelf assignment for Unassigned draft entries;
 - revisioned recipes with Ingredients/Variegato sections and recipe-only lines,
   confirmed production deductions with a 1% ingredient allowance,
   reversal rules, and store-scoped production forecasts;
 - durable briefing jobs and a separate worker runtime; and
 - manager/owner invoice drafts, reviewed photo extraction and incoming stock previews;
-- additive PostgreSQL migrations `001` through `030`.
+- additive PostgreSQL migrations `001` through `037`.
 
 Mobile count observations now have a durable offline queue with a restricted
 prepared-count workspace; device acceptance remains pending. Review and stock

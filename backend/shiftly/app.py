@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from starlette.exceptions import HTTPException
 
 from backend.shiftly.api.health import router as health_router
+from backend.shiftly.api.checklists import router as checklists_router
 from backend.shiftly.api.static import router as static_router
 from backend.shiftly.api.compat import router as compat_router
 from backend.shiftly.api.accounts import router as accounts_router
@@ -83,6 +84,7 @@ def create_app(
     app.include_router(forecasts_router)
     app.include_router(receiving_router)
     app.include_router(invoice_photos_router)
+    app.include_router(checklists_router)
     app.include_router(production_browser_router)
     app.include_router(compat_router)
     app.include_router(static_router)

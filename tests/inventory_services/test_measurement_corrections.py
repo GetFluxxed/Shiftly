@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.production.service import ProductionService
 from backend.shiftly.inventory import measurement_corrections
@@ -37,6 +38,13 @@ def assert_denied(code, operation):
         operation()
     assert caught.value.code == code
     return caught.value
+
+
+def test_correction_to_each_saves_submitted_item_weight(inventory):
+    item = create(inventory,base_unit='kg')
+    request = correction(inventory,item,baseUnit='each',weightPerEachKg='0.125')
+    changed = inventory.service.correct_measurement(inventory.tokens['owner'],item['id'],request)
+    assert changed['baseUnit']=='each' and changed['weightPerEachKg']=='0.125'
 
 
 def test_measurement_preview_requires_catalog_and_inventory_access_and_hides_foreign_products(inventory):
@@ -194,9 +202,10 @@ def test_all_inventory_and_production_evidence_is_reported_without_record_detail
     inventory.service.place(inventory.tokens['owner'], shelf['id'], item['id'], fields(
         inventory, version=shelf['version'], active=True))
     count = inventory.counts.start(inventory.tokens['owner'], fields(inventory, businessDate='2026-10-02'))
-    line = inventory.counts.lines(inventory.tokens['owner'], count['id'])['items'][0]
+    line = back_line(inventory, count['id'])
     saved = inventory.counts.save(inventory.tokens['owner'], count['id'], line['id'], fields(
         inventory, version=line['version'], entry={'mode': 'total', 'amount': '10', 'unit': 'kg'}))
+    saved['count'] = complete_front_zero(inventory, saved['count'])
     reviewed = inventory.counts.transition(inventory.tokens['owner'], count['id'], 'review', fields(
         inventory, version=saved['count']['version']))
     inventory.counts.transition(inventory.tokens['owner'], count['id'], 'post', fields(
@@ -237,9 +246,10 @@ def test_recipe_acknowledgement_preserves_old_revision_and_allows_a_new_unit_rev
         inventory, item, acknowledgeRecipes=True))
 
     count = inventory.counts.start(inventory.tokens['owner'], fields(inventory, businessDate='2026-10-02'))
-    line = inventory.counts.lines(inventory.tokens['owner'], count['id'])['items'][0]
+    line = back_line(inventory, count['id'])
     saved = inventory.counts.save(inventory.tokens['owner'], count['id'], line['id'], fields(
         inventory, version=line['version'], entry={'mode': 'total', 'amount': '10000', 'unit': 'g'}))
+    saved['count'] = complete_front_zero(inventory, saved['count'])
     reviewed = inventory.counts.transition(inventory.tokens['owner'], count['id'], 'review', fields(
         inventory, version=saved['count']['version']))
     inventory.counts.transition(inventory.tokens['owner'], count['id'], 'post', fields(

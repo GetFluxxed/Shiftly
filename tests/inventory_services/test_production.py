@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.production.service import ProductionService
 
@@ -23,8 +24,9 @@ def stock(i,amount='20'):
     shelf=i.service.create_shelf(i.tokens['owner'],fields(i,name='Production shelf'))
     i.service.place(i.tokens['owner'],shelf['id'],product['id'],fields(i,version=shelf['version'],active=True))
     count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-28'))
-    line=i.counts.lines(i.tokens['owner'],count['id'])['items'][0]
+    line=back_line(i,count['id'])
     saved=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=1,entry={'mode':'total','amount':amount,'unit':'kg'}))
+    saved['count'] = complete_front_zero(i, saved['count'])
     reviewed=i.counts.transition(i.tokens['owner'],count['id'],'review',fields(i,version=saved['count']['version']))
     i.counts.transition(i.tokens['owner'],count['id'],'post',fields(i,version=reviewed['version']))
     return product
@@ -77,8 +79,9 @@ def test_full_reversal_and_count_supersession_guard(inventory):
     assert i.counts.stock(i.tokens['owner'])['items'][0]['quantity']=='20'
     second=service.confirm(i.tokens['owner'],submission(i,made))
     count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-29'))
-    line=i.counts.lines(i.tokens['owner'],count['id'])['items'][0]
+    line=back_line(i,count['id'])
     saved=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=1,entry={'mode':'total','amount':'15','unit':'kg'}))
+    saved['count'] = complete_front_zero(i, saved['count'])
     reviewed=i.counts.transition(i.tokens['owner'],count['id'],'review',fields(i,version=saved['count']['version']))
     i.counts.transition(i.tokens['owner'],count['id'],'post',fields(i,version=reviewed['version']))
     denied('conflict',lambda:service.reverse(i.tokens['owner'],second['id'],fields(i,reason='Too late')))
@@ -163,7 +166,8 @@ def test_failure_after_first_movement_rolls_back_every_production_write(inventor
     count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-09-28'))
     saved=None
     for line in i.counts.lines(i.tokens['owner'],count['id'])['items']:
-        saved=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=1,entry={'mode':'total','amount':'20','unit':'kg'}))
+        saved=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(i,version=1,entry={'mode':'total','amount':'0' if line['area']=='front' else '20','unit':'kg'}))
+    saved['count'] = complete_front_zero(i, saved['count'])
     reviewed=i.counts.transition(i.tokens['owner'],count['id'],'review',fields(i,version=saved['count']['version']))
     i.counts.transition(i.tokens['owner'],count['id'],'post',fields(i,version=reviewed['version']))
     made=service.create_recipe(i.tokens['owner'],fields(i,name='Two ingredient base',yieldAmount='1',yieldUnit='batch',instructions='',

@@ -4,6 +4,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.production.service import ProductionService
 from backend.shiftly.production import validation as valid
@@ -24,9 +25,10 @@ def stock(i,amount='20'):
     product=i.service.create_product(i.tokens['owner'],fields(
         i,name='Cocoa Crumbolé',sku='COCOA-CRUMBOLE',baseUnit='kg'))
     count=i.counts.start(i.tokens['owner'],fields(i,businessDate='2026-10-20'))
-    line=i.counts.lines(i.tokens['owner'],count['id'])['items'][0]
+    line=back_line(i,count['id'])
     saved=i.counts.save(i.tokens['owner'],count['id'],line['id'],fields(
         i,version=line['version'],entry={'mode':'total','amount':amount,'unit':'kg'}))
+    saved['count'] = complete_front_zero(i, saved['count'])
     reviewed=i.counts.transition(i.tokens['owner'],count['id'],'review',fields(
         i,version=saved['count']['version']))
     i.counts.transition(i.tokens['owner'],count['id'],'post',fields(i,version=reviewed['version']))
@@ -160,7 +162,7 @@ def test_upgrade_027_preserves_populated_026_recipe_and_is_repeatable(empty_data
         db.execute("UPDATE production_recipes SET current_revision_id=%s WHERE id=%s",(revision_id,recipe_id))
         revision=db.execute('SELECT * FROM production_recipe_revisions WHERE id=%s',(revision_id,)).fetchone()
         ingredient=db.execute('SELECT * FROM production_recipe_ingredients WHERE revision_id=%s',(revision_id,)).fetchone()
-    assert migrate(connect)==['027_recipe_ingredient_sections.sql']
+    assert migrate(connect) == [path.name for path in sorted(MIGRATIONS.glob('*.sql')) if path.name >= '027_']
     with connect() as db:
         assert db.execute('SELECT * FROM production_recipe_revisions WHERE id=%s',(revision_id,)).fetchone()==revision
         upgraded=db.execute('SELECT * FROM production_recipe_ingredients WHERE revision_id=%s',(revision_id,)).fetchone()

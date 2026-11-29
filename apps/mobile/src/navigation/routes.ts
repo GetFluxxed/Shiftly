@@ -3,7 +3,7 @@ export type AppRoute = { pathname: string; params?: Record<string, string> };
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const positiveId = '[1-9][0-9]*';
 const staticRoutes = new Set([
-  '/today', '/reports', '/inventory', '/accounts', '/store', '/heads-up', '/time-tracking',
+  '/today', '/checklists', '/reports', '/inventory', '/accounts', '/store', '/heads-up', '/time-tracking',
   '/catalog', '/catalog/new', '/catalog/scan', '/catalog/saved-scans', '/shelves', '/stock', '/counts', '/counts/history',
   '/invoices', '/incoming', '/production', '/production/recipes', '/production/recipes/new', '/production/run',
   '/production/review', '/production/logs', '/team', '/team/access', '/team/build', '/team/invite', '/team/assign',
@@ -84,7 +84,7 @@ export function appParent(trail: unknown, fallback: AppRoute): AppRoute {
 
 export function appBackLabel(path: string): string {
   const labels: Record<string, string> = {
-    '/today': 'Back to Today', '/reports': 'Back to reports', '/inventory': 'Back to inventory', '/accounts': 'Back to account',
+    '/today': 'Back to Today', '/checklists': 'Back to checklists', '/reports': 'Back to reports', '/inventory': 'Back to inventory', '/accounts': 'Back to account',
     '/store': 'Back to store', '/heads-up': 'Back to Heads Up', '/time-tracking': 'Back to Time Tracking',
     '/catalog': 'Back to catalog', '/catalog/new': 'Back to new product', '/catalog/scan': 'Back to scanner',
     '/catalog/saved-scans': 'Back to saved scans', '/shelves': 'Back to Open Shelves', '/stock': 'Back to current inventory',

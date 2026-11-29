@@ -5,7 +5,7 @@ import type { CountOwner, OfflineCountStorage, OfflineLineRecord, StoredOfflineC
 
 const PAGE_SIZE = 100;
 const MAX_LINES = 10_000;
-type Manifest = { version: 1; owner: CountOwner; count: Count; preparedAt: number; generation: string; pages: number; lines: number };
+type Manifest = { version: 1; owner: CountOwner; count: Count; preparedAt: number; generation: string; pages: number; lines: number; snapshotVersion: number };
 
 function ownerKey(owner: CountOwner): string {
   return `${owner.userId}.${owner.businessId}.${owner.storeId}`;
@@ -80,7 +80,7 @@ export function createOfflineCountStorage(kv: SecureKeyValue, prefix: string): O
       for (let page = 0; page < pages; page += 1) {
         await doc(`${base(owner, count.id)}.index.${generation}.${page}`).write(JSON.stringify(lines.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(line => line.id)));
       }
-      const manifest: Manifest = { version: 1, owner, count, preparedAt, generation, pages, lines: lines.length };
+      const manifest: Manifest = { version: 1, owner, count, preparedAt, generation, pages, lines: lines.length, snapshotVersion: count.version };
       await doc(`${base(owner, count.id)}.manifest`).write(JSON.stringify(manifest));
       await doc(activeKey(owner)).write(JSON.stringify({ version: 1, owner, countId: count.id }));
       if (previous && previous.storageGeneration !== generation) {
@@ -89,7 +89,7 @@ export function createOfflineCountStorage(kv: SecureKeyValue, prefix: string): O
       if (previousActive && previousActive.count.id !== count.id) {
         void cleanupCount(owner, previousActive).catch(() => undefined);
       }
-      return { owner, count, lines: lines.map(canonical => ({ canonical, desired: null, attempt: null, conflict: null })), preparedAt, storageGeneration: generation };
+      return { owner, count, lines: lines.map(canonical => ({ canonical, desired: null, attempt: null, conflict: null })), preparedAt, storageGeneration: generation, snapshotVersion: count.version };
     }),
     writeLine: (owner, countId, storageGeneration, line) => serialize(async () => {
       if (!validId(countId) || !validId(storageGeneration) || !validId(line.canonical.id)) throw new Error('Offline count identifier is invalid');
@@ -102,7 +102,25 @@ export function createOfflineCountStorage(kv: SecureKeyValue, prefix: string): O
       let value: unknown; try { value = JSON.parse(raw); } catch { throw new Error('Offline count cache is malformed'); }
       object(value); parseCount(count);
       if (count.storeId !== owner.storeId) throw new Error('Offline count belongs to another store');
-      await storage.write(JSON.stringify({ ...value, count }));
+      const previousCount = parseCount(value.count);
+      const snapshotVersion = value.snapshotVersion === undefined ? previousCount.version : value.snapshotVersion;
+      if (!Number.isSafeInteger(snapshotVersion) || Number(snapshotVersion) < 1 || Number(snapshotVersion) > count.version) throw new Error('Offline count cache is malformed');
+      await storage.write(JSON.stringify({ ...value, count, snapshotVersion }));
+    }),
+    advanceSnapshotVersion: (owner, countId, storageGeneration, fromVersion, toVersion) => serialize(async () => {
+      if (!validId(countId) || !validId(storageGeneration) || !Number.isSafeInteger(fromVersion) || !Number.isSafeInteger(toVersion)
+          || fromVersion < 1 || toVersion !== fromVersion + 1) throw new Error('Offline count snapshot version is invalid');
+      const storage = doc(`${base(owner, countId)}.manifest`);
+      const raw = await storage.read();
+      if (raw === null) throw new Error('Offline count cache is incomplete');
+      let value: unknown; try { value = JSON.parse(raw); } catch { throw new Error('Offline count cache is malformed'); }
+      object(value);
+      const currentCount = parseCount(value.count);
+      const currentSnapshot = value.snapshotVersion === undefined ? currentCount.version : Number(value.snapshotVersion);
+      if (value.generation !== storageGeneration || currentSnapshot !== fromVersion || currentCount.version < toVersion) {
+        throw new Error('Offline count snapshot changed before its version checkpoint.');
+      }
+      await storage.write(JSON.stringify({ ...value, snapshotVersion: toVersion }));
     }),
   };
 
@@ -151,7 +169,9 @@ export function createOfflineCountStorage(kv: SecureKeyValue, prefix: string): O
         if (line.canonical.id !== id) throw new Error('Offline count cache is malformed');
         lines.push(line);
       }
-      return { owner: storedOwner, count, lines, preparedAt: Number(value.preparedAt), storageGeneration: String(value.generation) };
+      const snapshotVersion = value.snapshotVersion === undefined ? count.version : Number(value.snapshotVersion);
+      if (!Number.isSafeInteger(snapshotVersion) || snapshotVersion < 1 || snapshotVersion > count.version) throw new Error('Offline count cache is malformed');
+      return { owner: storedOwner, count, lines, preparedAt: Number(value.preparedAt), storageGeneration: String(value.generation), snapshotVersion };
   }
 
   async function cleanupGeneration(owner: CountOwner, countId: string, previous: StoredOfflineCount): Promise<void> {

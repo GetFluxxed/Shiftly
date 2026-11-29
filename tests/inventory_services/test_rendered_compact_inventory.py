@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from playwright.sync_api import expect
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from tests.inventory_services.test_counts import fields, post, start
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 
@@ -34,10 +35,10 @@ def test_assigned_products_lead_with_storewide_unknown_and_zero_then_stock_table
     url, i = native_inventory
     location = shelf(i, 'Compact shelf')
     zero = product(i, 'Zero cocoa', 'ZERO-COCOA'); place(i, location['id'], zero['id'])
-    count = start(i); line = i.counts.lines(i.tokens['owner'], count['id'])['items'][0]
+    count = start(i); line = back_line(i, count['id'])
     saved = i.counts.save(i.tokens['owner'], count['id'], line['id'], fields(
         i, version=line['version'], entry={'mode':'total', 'amount':'0', 'unit':'each'}))
-    post(i, saved['count'])
+    post(i, complete_front_zero(i,saved['count']))
     unknown = product(i, 'Unknown cocoa', 'UNKNOWN-COCOA'); place(i, location['id'], unknown['id'])
 
     page.goto(url + '/shelves/' + location['id'])
@@ -65,25 +66,31 @@ def test_count_header_tracks_products_only_after_every_location_is_accounted_for
     item = product(i, 'Two shelf cocoa', 'TWO-SHELF')
     first, second = shelf(i, 'Shelf one'), shelf(i, 'Shelf two')
     place(i, first['id'], item['id']); place(i, second['id'], item['id'])
-    page.goto(url + '/counts')
-    page.get_by_role('button', name='Start store count', exact=True).click()
+    count = start(i)
+    page.goto(url + f'/counts/{count["id"]}')
     expect(page.get_by_role('heading', name='Count', exact=True)).to_be_visible()
-    expect(page.get_by_label('0 of 1 products counted', exact=True)).to_be_visible()
+    expect(page.get_by_text('0/2 back', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Not counted', exact=True)).to_be_visible()
-    expect(page.get_by_text('1 left to count', exact=True)).to_be_visible()
+    expect(page.get_by_text('2 back entries left', exact=True)).to_be_visible()
     page.get_by_role('button', name='Count Two shelf cocoa · Shelf one', exact=True).click()
     save = page.get_by_role('button', name='Save', exact=True)
     expect(save).to_be_disabled()
     page.get_by_role('button', name='Set count to zero', exact=True).click()
     save.click()
-    expect(page.get_by_label('0 of 1 products counted', exact=True)).to_be_visible()
-    expect(page.get_by_text('1 left to count', exact=True)).to_be_visible()
+    expect(page.get_by_text('1/2 back', exact=True)).to_be_visible()
+    expect(page.get_by_text('1 back entries left', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Count Two shelf cocoa · Shelf one', exact=True)).to_have_count(0)
     page.get_by_role('button', name='Count Two shelf cocoa · Shelf two', exact=True).click()
     page.get_by_role('button', name='Set count to zero', exact=True).click()
     page.get_by_role('button', name='Save', exact=True).click()
-    expect(page.get_by_label('1 of 1 products counted', exact=True)).to_be_visible()
+    expect(page.get_by_text('2/2 back', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Continue to front partials', exact=True).click()
+    expect(page.get_by_text('1 product incomplete', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Count Two shelf cocoa · Front', exact=True).click()
+    page.get_by_role('button', name='Set count to zero', exact=True).click()
+    page.get_by_role('button', name='Save', exact=True).click()
     expect(page.get_by_text('All products counted', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Back stock', exact=True).click()
     page.get_by_role('button', name='All', exact=True).click()
     expect(page.get_by_role('button', name='Count Two shelf cocoa · Shelf one', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Count Two shelf cocoa · Shelf two', exact=True)).to_be_visible()
@@ -145,7 +152,7 @@ def test_count_filters_and_open_entry_survive_reload_then_saved_row_remains_unde
         page.set_viewport_size({'width': width, 'height': 900})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.wait_for_timeout(400)
-        review_box = page.get_by_role('button', name='Review count', exact=True).bounding_box()
+        review_box = page.get_by_role('button', name='Continue to front partials', exact=True).bounding_box()
         assert review_box and 800 <= review_box['y'] + review_box['height'] <= 900
         page.screenshot(path=str(screenshots / f'count-layout-list-{width}.png'), full_page=True)
 
@@ -160,6 +167,8 @@ def test_stock_table_keeps_large_and_tiny_exact_quantities_readable_at_320(page,
     saved = None
     for line in i.counts.lines(i.tokens['owner'], count['id'])['items']:
         amount, unit = ('123456.789', 'kg') if line['productId'] == large['id'] else ('0.000001', 'g')
+        if line['area'] == 'front':
+            amount = '0'
         saved = i.counts.save(i.tokens['owner'], count['id'], line['id'], fields(
             i, version=line['version'], entry={'mode':'total', 'amount':amount, 'unit':unit}))
     post(i, saved['count'])

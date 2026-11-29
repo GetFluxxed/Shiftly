@@ -1,11 +1,12 @@
 import { ApiError } from '../../../api/client';
-import { entryTotal } from '../measurements';
+import { entryAtoms, entryKgTotal, entryTotal } from '../measurements';
 import type { Count, CountLine, Entry } from '../api';
+import { MutationIdentity } from '../../api';
 import type {
   CountOwner, OfflineCountRuntime, OfflineCountSnapshot, OfflineCountStorage, OfflineLineRecord, StoredOfflineCount,
 } from './types';
 
-const EMPTY: OfflineCountSnapshot = { status: 'idle', count: null, lines: [], pendingLineIds: [], conflicts: {}, syncing: false, error: null, preparedAt: null };
+const EMPTY: OfflineCountSnapshot = { status: 'idle', count: null, lines: [], pendingLineIds: [], conflicts: {}, syncing: false, adopting: false, cancelling: false, error: null, preparedAt: null };
 
 function sameOwner(left: CountOwner | null, right: CountOwner | null): boolean {
   return left !== null && right !== null && left.userId === right.userId && left.businessId === right.businessId && left.storeId === right.storeId;
@@ -19,15 +20,36 @@ function effective(record: OfflineLineRecord): CountLine {
   if (!record.desired) return record.canonical;
   const quantity = entryTotal(record.desired.entry, record.canonical);
   if (quantity === null) throw new Error('The saved count entry is no longer valid for this product.');
-  return { ...record.canonical, entry: record.desired.entry, quantity, observedAt: new Date(record.desired.updatedAt).toISOString() };
+  const quantityKg = entryKgTotal(record.desired.entry, record.canonical);
+  return { ...record.canonical, entry: record.desired.entry, quantity, quantityKg,
+    observedAt: new Date(record.desired.updatedAt).toISOString() };
+}
+function displayedLine(count: Count, record: OfflineLineRecord): CountLine {
+  const line = effective(record);
+  return count.workflow === 'back_front' && line.area === 'single' ? { ...line, area: 'back' } : line;
+}
+function measurementReferencesChanged(left: CountLine, right: CountLine): boolean {
+  const packages = (line: CountLine) => (line.packages || []).map(item => [item.id, item.version, item.amount, item.active] as const)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  return left.baseUnit !== right.baseUnit || left.containerAmount !== right.containerAmount
+    || (left.weightPerEachKg ?? null) !== (right.weightPerEachKg ?? null)
+    || JSON.stringify(packages(left)) !== JSON.stringify(packages(right));
 }
 function progress(count: Count, records: OfflineLineRecord[]): Count {
-  const lines = records.map(effective);
+  const lines = records.map(record => displayedLine(count, record));
   const countedLines = lines.filter(line => line.entry !== null).length;
   const products = new Map<string, boolean>();
   for (const line of lines) products.set(line.productId, (products.get(line.productId) ?? true) && line.entry !== null);
-  return { ...count, totalLines: Math.max(count.totalLines, lines.length), countedLines, totalProducts: Math.max(count.totalProducts, products.size),
-    countedProducts: [...products.values()].filter(Boolean).length };
+  const back = lines.filter(line => line.area === 'back');
+  const front = lines.filter(line => line.area === 'front');
+  const loadedProductsComplete = [...products.values()].filter(Boolean).length;
+  const completeSnapshot = lines.length === count.totalLines;
+  return { ...count, totalLines: Math.max(count.totalLines, lines.length), countedLines: Math.max(count.countedLines, countedLines), totalProducts: Math.max(count.totalProducts, products.size),
+    backTotalLines: count.workflow === 'back_front' ? Math.max(count.backTotalLines, back.length) : 0,
+    backCountedLines: count.workflow === 'back_front' ? Math.max(count.backCountedLines, back.filter(line => line.entry !== null).length) : 0,
+    frontTotalLines: count.workflow === 'back_front' ? Math.max(count.frontTotalLines, front.length) : 0,
+    frontCountedLines: count.workflow === 'back_front' ? Math.max(count.frontCountedLines, front.filter(line => line.entry !== null).length) : 0,
+    countedProducts: completeSnapshot ? loadedProductsComplete : Math.min(count.countedProducts, loadedProductsComplete) };
 }
 
 export class OfflineCountController {
@@ -38,7 +60,11 @@ export class OfflineCountController {
   private epoch = 0;
   private syncFlight: Promise<void> | null = null;
   private openFlight: { countId: string; promise: Promise<void> } | null = null;
+  private adoptionFlight: Promise<void> | null = null;
+  private cancelFlight: Promise<Count> | null = null;
   private localQueue: Promise<void> = Promise.resolve();
+  private readonly adoptionIdentity = new MutationIdentity();
+  private readonly cancelIdentity = new MutationIdentity();
 
   constructor(
     private readonly storage: OfflineCountStorage,
@@ -55,6 +81,8 @@ export class OfflineCountController {
     this.epoch += 1;
     this.openFlight = null;
     this.syncFlight = null;
+    this.adoptionFlight = null;
+    this.cancelFlight = null;
     this.owner = owner;
     this.stored = null;
     this.publish(owner ? { ...EMPTY } : EMPTY);
@@ -121,7 +149,8 @@ export class OfflineCountController {
         const fresh = await this.includeCatalog(await this.runtime.api.detail(countId), owner, epoch);
         this.assertCurrent(epoch, owner); this.assertRuntime(owner);
         if (fresh.id !== countId || fresh.storeId !== owner.storeId) throw new Error('The refreshed count could not be verified.');
-        if (fresh.version === cached.count.version && fresh.state === cached.count.state
+        if (fresh.version === cached.count.version && fresh.version === cached.snapshotVersion
+            && fresh.state === cached.count.state && fresh.workflow === cached.count.workflow
             && fresh.configurationChanged === cached.count.configurationChanged && fresh.totalLines === cached.lines.length) {
           const renewed = await this.serializeLocal(async () => {
             this.assertCurrent(epoch, owner);
@@ -169,11 +198,14 @@ export class OfflineCountController {
 
   save = (line: CountLine, entry: Entry): Promise<{ line: CountLine; count: Count }> => this.serializeLocal(async () => {
       const owner = this.owner, stored = this.stored, epoch = this.epoch;
-      if (!owner || !stored || stored.count.state !== 'draft' || this.snapshot.status !== 'ready') throw new Error('This count is not available for editing.');
+      if (!owner || !stored || stored.count.state !== 'draft' || this.snapshot.status !== 'ready' || this.snapshot.adopting || this.snapshot.cancelling) throw new Error('This count is not available for editing.');
       this.assertLocalRuntime(owner);
       const index = stored.lines.findIndex(record => record.canonical.id === line.id);
       if (index < 0) throw new Error('This count line is not part of the prepared snapshot.');
       const current = stored.lines[index]!;
+      if (measurementReferencesChanged(line, current.canonical)) {
+        throw new Error('Product measurement details changed. Reload this count entry before saving.');
+      }
       const quantity = entryTotal(entry, current.canonical);
       if (quantity === null) throw new Error('Enter a valid amount before saving.');
       const localRevision = Math.max(current.desired?.localRevision ?? 0, current.attempt?.localRevision ?? 0) + 1;
@@ -192,6 +224,122 @@ export class OfflineCountController {
     return operation;
   };
 
+  refreshPrepared = async (countId: string): Promise<void> => {
+    const initialOwner = this.owner, initialEpoch = this.epoch, initial = this.stored;
+    if (!initialOwner || !initial || initial.count.id !== countId) throw new Error('This prepared count is no longer active.');
+    await this.sync();
+    this.assertCurrent(initialEpoch, initialOwner); this.assertRuntime(initialOwner);
+    const owner = initialOwner, stored = this.stored, epoch = initialEpoch;
+    if (!stored || stored.count.id !== countId) throw new Error('This prepared count is no longer active.');
+    await this.runtime.revalidate();
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    let fresh = await this.runtime.api.detail(countId);
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    if (fresh.id !== countId || fresh.storeId !== owner.storeId) throw new Error('The refreshed count could not be verified.');
+    if (fresh.version > stored.snapshotVersion || fresh.catalogProductsAvailable || fresh.catalogRefreshAvailable) {
+      await this.sync();
+      fresh = await this.runtime.api.detail(countId);
+      this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    }
+    if (fresh.id !== countId || fresh.storeId !== owner.storeId || fresh.state !== 'draft' || fresh.configurationChanged
+        || fresh.catalogProductsAvailable || fresh.catalogRefreshAvailable) {
+      throw new Error('The latest count details are not ready yet. Retry when connected.');
+    }
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    const current = this.stored;
+    if (!current || current.count.id !== countId || current.snapshotVersion !== fresh.version
+        || current.lines.some(line => line.desired || line.attempt || line.conflict)
+        || current.count.catalogProductsAvailable || current.count.catalogRefreshAvailable || this.snapshot.error) {
+      throw new Error(this.snapshot.error || 'The latest count details are not ready yet. Retry when connected.');
+    }
+  };
+
+  cancel = (): Promise<Count> => {
+    if (this.cancelFlight) return this.cancelFlight;
+    const operation = this.performCancel().finally(() => {
+      if (this.cancelFlight === operation) {
+        this.cancelFlight = null;
+        if (this.owner && this.stored) this.rebuild(this.snapshot.syncing, this.snapshot.adopting, false);
+      }
+    });
+    this.cancelFlight = operation;
+    return operation;
+  };
+
+  private async performCancel(): Promise<Count> {
+    const owner = this.owner, initial = this.stored, epoch = this.epoch;
+    if (!owner || !initial || !['draft', 'review'].includes(initial.count.state)) throw new Error('This count cannot be cancelled.');
+    this.publish({ ...this.snapshot, cancelling: true, error: null });
+    await this.sync();
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    const stored = this.stored;
+    if (!stored || stored.count.id !== initial.count.id || stored.lines.some(line => line.desired || line.attempt || line.conflict)) {
+      throw new Error('Sync or resolve all saved entries before cancelling this count.');
+    }
+    const fresh = await this.runtime.api.detail(stored.count.id);
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    if (fresh.id !== stored.count.id || fresh.storeId !== owner.storeId) throw new Error('Reload the count before cancelling it.');
+    if (fresh.state === 'cancelled') {
+      await this.storage.writeCount(owner, fresh);
+      this.assertCurrent(epoch, owner); stored.count = fresh;
+      return fresh;
+    }
+    if (!['draft', 'review'].includes(fresh.state)) throw new Error('Reload the count before cancelling it.');
+    const cancelled = await this.runtime.api.transition(fresh, 'cancel', this.cancelIdentity);
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    if (cancelled.id !== fresh.id || cancelled.storeId !== owner.storeId || cancelled.state !== 'cancelled') throw new Error('The cancelled count response could not be verified.');
+    await this.storage.writeCount(owner, cancelled);
+    this.assertCurrent(epoch, owner); stored.count = cancelled;
+    return cancelled;
+  }
+
+  enableTwoPass = (): Promise<void> => {
+    if (this.adoptionFlight) return this.adoptionFlight;
+    const operation = this.performEnableTwoPass().finally(() => {
+      if (this.adoptionFlight === operation) {
+        this.adoptionFlight = null;
+        if (this.owner && this.stored) this.rebuild(this.snapshot.syncing, false);
+      }
+    });
+    this.adoptionFlight = operation;
+    return operation;
+  };
+
+  private async performEnableTwoPass(): Promise<void> {
+    const owner = this.owner, initial = this.stored, epoch = this.epoch;
+    if (!owner || !initial || initial.count.state !== 'draft' || initial.count.workflow !== 'single') throw new Error('This count cannot be changed to two-pass counting.');
+    if (!this.runtime.canEnableTwoPass?.()) throw new Error('Count approval permission is required to change this count.');
+    this.publish({ ...this.snapshot, adopting: true, error: null });
+    await this.sync();
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    const stored = this.stored;
+    if (!stored || stored.count.id !== initial.count.id) throw new Error('The prepared count changed while switching workflows.');
+    if (stored.lines.some(line => line.desired || line.attempt || line.conflict)) throw new Error('Sync or resolve all saved entries before changing this count.');
+    const fresh = await this.runtime.api.detail(stored.count.id);
+    this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    if (fresh.id !== stored.count.id || fresh.state !== 'draft' || fresh.storeId !== owner.storeId) throw new Error('Reload the count before changing its workflow.');
+    // A previous response may have been lost after the server committed the
+    // upgrade. In that case the fresh detail is the recovery proof; download
+    // the complete new line set without issuing another mutation.
+    if (fresh.workflow === 'single') {
+      const enabled = await this.runtime.api.enableTwoPass(fresh, this.adoptionIdentity);
+      this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+      if (enabled.workflow !== 'back_front' || enabled.id !== fresh.id || enabled.storeId !== owner.storeId || enabled.version <= fresh.version) {
+        throw new Error('The two-pass count response could not be verified.');
+      }
+    } else if (fresh.workflow !== 'back_front') {
+      throw new Error('Reload the count before changing its workflow.');
+    }
+    const downloaded = await this.download(owner, stored.count.id, epoch);
+    await this.serializeLocal(async () => {
+      this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+      if (this.stored !== stored || this.stored.storageGeneration !== stored.storageGeneration) throw new Error('The prepared count changed while switching workflows.');
+      if (stored.lines.some(line => line.desired || line.attempt)) throw new Error('A saved entry appeared while the count was changing. Reload after it syncs.');
+      this.stored = await this.storage.prepare(owner, downloaded.count, downloaded.lines, downloaded.preparedAt);
+    });
+    this.rebuild(false, true);
+  }
+
   resolve = async (lineId: string, choice: 'local' | 'server'): Promise<void> => {
     const owner = this.owner, stored = this.stored, epoch = this.epoch;
     if (!owner || !stored) throw new Error('Open the prepared count first.');
@@ -203,19 +351,37 @@ export class OfflineCountController {
     const [remote, count] = await Promise.all([this.runtime.api.line(stored.count.id, lineId), this.runtime.api.detail(stored.count.id)]);
     this.assertCurrent(epoch, owner); this.assertRuntime(owner);
     if (remote.id !== lineId || count.id !== stored.count.id || count.storeId !== owner.storeId) throw new Error('The refreshed count could not be verified.');
-    if (choice === 'local' && (count.state !== 'draft' || count.configurationChanged)) throw new Error('This count can no longer accept the local entry.');
+    if (choice === 'local' && count.state !== 'draft') throw new Error('This count can no longer accept the local entry.');
     await this.serializeLocal(async () => {
       this.assertCurrent(epoch, owner); this.assertRuntime(owner);
       const latest = stored.lines[index]!;
       if ((latest.desired?.localRevision ?? null) !== expectedLocalRevision) {
         throw new Error('The local entry changed while the conflict was being refreshed. Review it again.');
       }
-      if (choice === 'local' && latest.desired && entryTotal(latest.desired.entry, remote) === null) {
+      let desired = latest.desired;
+      if (choice === 'local' && desired && desired.entry.mode !== 'total' && measurementReferencesChanged(latest.canonical, remote)) {
+        if (latest.canonical.baseUnit !== remote.baseUnit) throw new Error('The product unit changed. Re-enter this count.');
+        const atoms = entryAtoms(desired.entry).map(atom => {
+          // Keep directly entered weights intact while preserving the original
+          // item quantity of package rows against a changed size reference.
+          if (atom.mode === 'total') return atom;
+          if ((latest.canonical.weightPerEachKg ?? null) !== (remote.weightPerEachKg ?? null)
+              && latest.canonical.baseUnit === 'each' && atom.partialUnit !== 'each') {
+            throw new Error('The weight per item changed. Review the package count and weighed partial before replacing this entry.');
+          }
+          const preserved = entryTotal(atom, latest.canonical);
+          if (preserved === null) throw new Error('The saved package measurement is no longer valid. Re-enter this count.');
+          return { mode: 'total' as const, amount: preserved, unit: latest.canonical.baseUnit };
+        });
+        desired = { ...desired, entry: desired.entry.mode === 'amounts'
+          ? { mode: 'amounts', amounts: atoms } : atoms[0]! };
+      }
+      if (choice === 'local' && desired && entryTotal(desired.entry, remote) === null) {
         throw new Error('The product configuration changed. Review this entry before uploading it.');
       }
       const updated: OfflineLineRecord = choice === 'server'
         ? { canonical: remote, desired: null, attempt: null, conflict: null }
-        : { canonical: remote, desired: latest.desired, attempt: null, conflict: null };
+        : { canonical: remote, desired, attempt: null, conflict: null };
       await this.storage.writeCount(owner, count);
       await this.storage.writeLine(owner, stored.count.id, stored.storageGeneration, updated);
       this.assertCurrent(epoch, owner);
@@ -230,12 +396,13 @@ export class OfflineCountController {
     try {
       await this.runtime.revalidate();
       this.assertCurrent(epoch, owner); this.assertRuntime(owner);
-      const freshCount = await this.includeCatalog(await this.runtime.api.detail(stored.count.id), owner, epoch);
+      let freshCount = await this.runtime.api.detail(stored.count.id);
+      let forceDownload = false;
       this.assertCurrent(epoch, owner); this.assertRuntime(owner);
       if (freshCount.id !== stored.count.id || freshCount.storeId !== owner.storeId) throw new Error('The refreshed count could not be verified.');
       // Remember added lines before uploading existing entries. If the connection
       // drops, the old generation remains usable but cannot be reviewed as complete.
-      if (freshCount.totalLines > stored.lines.length || stored.count.catalogProductsAvailable) {
+      if (freshCount.totalLines > stored.lines.length || freshCount.workflow !== stored.count.workflow || stored.count.catalogProductsAvailable) {
         await this.serializeLocal(async () => {
           this.assertCurrent(epoch, owner); this.assertRuntime(owner);
           if (freshCount.version < stored.count.version) return;
@@ -243,12 +410,26 @@ export class OfflineCountController {
           this.assertCurrent(epoch, owner); stored.count = freshCount; this.rebuild(true);
         });
       }
+      if (freshCount.state === 'draft') {
+        for (let index = 0; index < stored.lines.length; index += 1) {
+          const current = stored.lines[index]!;
+          if (current.conflict !== 'Upload blocked: this count is closed or its configuration changed.' || !current.desired) continue;
+          await this.serializeLocal(async () => {
+            this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+            const latest = stored.lines[index]!;
+            if (latest.conflict !== 'Upload blocked: this count is closed or its configuration changed.') return;
+            const updated = { ...latest, conflict: null };
+            await this.storage.writeLine(owner, stored.count.id, stored.storageGeneration, updated);
+            this.assertCurrent(epoch, owner); stored.lines[index] = updated; this.rebuild(true);
+          });
+        }
+      }
       for (const original of [...stored.lines]) {
         const index = stored.lines.findIndex(record => record.canonical.id === original.canonical.id);
         let current = stored.lines[index]!;
         if (!current.desired || current.conflict) continue;
         if (!current.attempt) {
-          if (freshCount.state !== 'draft' || freshCount.configurationChanged) {
+          if (freshCount.state !== 'draft') {
             await this.serializeLocal(async () => {
               this.assertCurrent(epoch, owner);
               const latest = stored.lines[index]!;
@@ -290,8 +471,15 @@ export class OfflineCountController {
             const newestCount = [stored.count, freshCount, result.count].reduce((latest, item) => item.version > latest.version ? item : latest);
             await this.storage.writeCount(owner, newestCount);
             await this.storage.writeLine(owner, stored.count.id, stored.storageGeneration, updated);
+            const contiguousSnapshot = stored.snapshotVersion === result.count.version - 1
+              && newestCount.version === result.count.version;
+            if (contiguousSnapshot) {
+              await this.storage.advanceSnapshotVersion(owner, stored.count.id, stored.storageGeneration, stored.snapshotVersion, result.count.version);
+            }
             this.assertCurrent(epoch, owner);
-            stored.count = newestCount; stored.lines[index] = updated; this.rebuild(true);
+            stored.count = newestCount; stored.lines[index] = updated;
+            if (contiguousSnapshot) stored.snapshotVersion = result.count.version;
+            this.rebuild(true);
           });
         } catch (error) {
           if (!this.isCurrent(epoch, owner)) return;
@@ -308,8 +496,26 @@ export class OfflineCountController {
           throw error;
         }
       }
+      if (!stored.lines.some(line => line.desired || line.attempt || line.conflict)) {
+        const latest = await this.runtime.api.detail(stored.count.id);
+        this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+        const refreshNeeded = !!latest.catalogProductsAvailable || !!latest.catalogRefreshAvailable;
+        freshCount = await this.includeCatalog(latest, owner, epoch);
+        if (refreshNeeded && freshCount.version <= latest.version) throw new Error('The refreshed catalog snapshot could not be verified.');
+        forceDownload = refreshNeeded || freshCount.version > stored.snapshotVersion
+          || freshCount.totalLines !== stored.lines.length || freshCount.workflow !== stored.count.workflow;
+        if (freshCount.version > stored.count.version) {
+          await this.serializeLocal(async () => {
+            this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+            if (freshCount.version <= stored.count.version) return;
+            await this.storage.writeCount(owner, freshCount);
+            this.assertCurrent(epoch, owner); stored.count = freshCount; this.rebuild(true);
+          });
+        }
+      }
       if (!stored.lines.some(line => line.desired || line.attempt)
-          && (freshCount.totalLines > stored.lines.length || stored.count.totalLines > stored.lines.length)) {
+          && (freshCount.totalLines > stored.lines.length || stored.count.totalLines > stored.lines.length || freshCount.workflow !== stored.count.workflow
+            || forceDownload || freshCount.version > stored.snapshotVersion || !!stored.count.catalogRefreshAvailable)) {
         const downloaded = await this.download(owner, stored.count.id, epoch);
         await this.serializeLocal(async () => {
           this.assertCurrent(epoch, owner); this.assertRuntime(owner);
@@ -329,7 +535,7 @@ export class OfflineCountController {
   private async includeCatalog(count: Count, owner: CountOwner, epoch: number): Promise<Count> {
     this.assertCurrent(epoch, owner); this.assertRuntime(owner);
     if (count.storeId !== owner.storeId) throw new Error('This count belongs to another store.');
-    if (count.state !== 'draft' || !count.catalogProductsAvailable || !this.runtime.canIncludeCatalog?.()) return count;
+    if (count.state !== 'draft' || (!count.catalogProductsAvailable && !count.catalogRefreshAvailable) || !this.runtime.canIncludeCatalog?.()) return count;
     // Persist the need to expand before the request. A lost response must remain
     // visible/retryable even when this device has no observations queued.
     await this.serializeLocal(async () => {
@@ -361,22 +567,28 @@ export class OfflineCountController {
     } while (after);
     const afterDetail = await this.runtime.api.detail(countId);
     this.assertCurrent(epoch, owner); this.assertRuntime(owner);
+    const backLines = lines.filter(line => line.area === 'back').length;
+    const frontLines = lines.filter(line => line.area === 'front').length;
+    const areasMatch = afterDetail.workflow === 'single'
+      ? lines.every(line => line.area === 'single')
+      : lines.every(line => line.area === 'back' || line.area === 'front')
+        && backLines === afterDetail.backTotalLines && frontLines === afterDetail.frontTotalLines;
     if (afterDetail.id !== countId || afterDetail.storeId !== owner.storeId || before.version !== afterDetail.version || before.state !== afterDetail.state
-        || before.configurationChanged !== afterDetail.configurationChanged || afterDetail.totalLines !== lines.length
-        || new Set(lines.map(line => line.id)).size !== lines.length) {
+        || before.configurationChanged !== afterDetail.configurationChanged || before.workflow !== afterDetail.workflow || afterDetail.totalLines !== lines.length
+        || !areasMatch || new Set(lines.map(line => line.id)).size !== lines.length) {
       throw new Error('The count changed while it was being prepared. Try again while connected.');
     }
     return { count: afterDetail, lines, preparedAt: this.now() };
   }
 
-  private rebuild(syncing = this.snapshot.syncing): void {
+  private rebuild(syncing = this.snapshot.syncing, adopting = this.snapshot.adopting, cancelling = this.snapshot.cancelling): void {
     if (!this.stored) return;
     const count = progress(this.stored.count, this.stored.lines);
-    const lines = this.stored.lines.map(effective);
+    const lines = this.stored.lines.map(record => displayedLine(this.stored!.count, record));
     const conflicts: Record<string, string> = {};
     for (const record of this.stored.lines) if (record.conflict) conflicts[record.canonical.id] = record.conflict;
     this.publish({ status: 'ready', count, lines, pendingLineIds: this.stored.lines.filter(record => record.desired || record.attempt).map(record => record.canonical.id),
-      conflicts, syncing, error: null, preparedAt: this.stored.preparedAt });
+      conflicts, syncing, adopting, cancelling, error: null, preparedAt: this.stored.preparedAt });
   }
   private publish(snapshot: OfflineCountSnapshot): void { this.snapshot = snapshot; for (const listener of this.listeners) listener(); }
   private isCurrent(epoch: number, owner: CountOwner): boolean { return epoch === this.epoch && sameOwner(owner, this.owner); }

@@ -51,7 +51,7 @@ def full_router_url(full_router_bundle):
 
 
 ROUTES = [
-    "/today", "/reports", "/inventory", "/accounts", "/store", "/heads-up", "/time-tracking",
+    "/today", "/checklists", "/reports", "/inventory", "/accounts", "/store", "/heads-up", "/time-tracking",
     "/catalog", "/catalog/new", "/catalog/scan", "/catalog/saved-scans", f"/catalog/{PRODUCT}", f"/catalog/packages/{PRODUCT}",
     "/shelves", f"/shelves/{SHELF}", "/stock", f"/stock/{PRODUCT}", "/counts", "/counts/history",
     f"/counts/{COUNT}", f"/counts/{COUNT}/line/{LINE}", f"/counts/{COUNT}/review",
@@ -99,7 +99,7 @@ def test_every_authenticated_screen_is_a_real_deep_link(page: Page, full_router_
     assert page.evaluate("window.__unexpectedFixtureRequests") == []
 
 
-@pytest.mark.parametrize("route", ["/production", "/invoices", "/incoming", "/time-tracking"])
+@pytest.mark.parametrize("route", ["/production", "/invoices", "/incoming", "/time-tracking", "/checklists"])
 def test_hidden_crew_deep_links_return_to_today(page: Page, full_router_url: str, route: str):
     page.goto(f"{full_router_url}{route}?role=crew")
     expect(page).to_have_url(re.compile(r"/today(?:\?.*)?$"))
@@ -162,7 +162,7 @@ def test_signed_in_activation_keeps_current_account_and_returns_today(page: Page
     ("/production/recipes", "Back to production", "/production"),
     (f"/production/recipes/{RECIPE}", "Back to recipes", "/production/recipes"),
     ("/production/logs", "Back to production", "/production"), (f"/production/logs/{LOG}", "Back to production logs", "/production/logs"),
-    ("/invoices", "Back to Today", "/today"), (f"/invoices/{INVOICE}", "Back to invoices", "/invoices"),
+    ("/checklists", "Back to Today", "/today"), ("/invoices", "Back to Today", "/today"), (f"/invoices/{INVOICE}", "Back to invoices", "/invoices"),
     (f"/invoices/{INVOICE}/photo", "Back to invoice", f"/invoices/{INVOICE}"), ("/incoming", "Back to inventory", "/inventory"),
     ("/team", "Back to Today", "/today"), ("/team/build", "Back to team", "/team"),
     ("/team/invite", "Back to build team", "/team/build"), ("/team/assign", "Back to build team", "/team/build"),
@@ -258,10 +258,11 @@ def test_new_recipe_modal_cancel_returns_to_its_actual_origin(page: Page, full_r
 def test_submit_only_report_writer_returns_directly_to_today(page: Page, full_router_url: str):
     page.goto(f"{full_router_url}/today?role=crew&reports=submit-only")
     page.get_by_role("button", name="Write shift report", exact=True).click()
-    expect(page.get_by_role("heading", name="Write a report", exact=True)).to_be_visible()
+    writer = page.get_by_test_id("report-composer-modal")
+    expect(writer.get_by_role("heading", name="Write a report", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Back to reports", exact=True)).to_have_count(0)
-    expect(page.get_by_role("button", name="Shift reports", exact=True)).to_have_count(0)
-    page.get_by_role("button", name="Back to Today", exact=True).click()
+    expect(page.get_by_role("radio", name="Shift reports", exact=True)).to_have_count(0)
+    writer.get_by_role("button", name="Close report writer", exact=True).click()
     expect(page).to_have_url(re.compile(r"/today(?:\?.*)?$"))
 
 

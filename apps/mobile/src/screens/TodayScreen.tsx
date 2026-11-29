@@ -56,7 +56,8 @@ export function TodayScreen() {
         onPress={() => nav.open(actor?.role === 'owner' ? '/owner' : '/team')} /> : null}
       {['manager', 'owner'].includes(actor?.role || '') && ['inventory.view', 'receipts.draft', 'receipts.post'].every(can)
         ? <ActionTile title="Invoices" icon="receipt-outline" onPress={() => nav.open('/invoices')} /> : null}
-      <ActionTile title="Account" icon="person-circle-outline" onPress={() => nav.open('/accounts')} />
+      {['manager', 'owner'].includes(actor?.role || '') ? <ActionTile title="Checklists" icon="checkbox-outline"
+        onPress={() => nav.open('/checklists')} /> : null}
     </ActionGrid>
   </Screen>;
 }

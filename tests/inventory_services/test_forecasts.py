@@ -11,7 +11,7 @@ from backend.shiftly.forecasts.repository import ForecastRepository
 from backend.shiftly.forecasts.validation import analysis
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.production.service import ProductionService
-from tests.inventory_services.test_production import stock,recipe,submission
+from tests.inventory_services.test_production import stock,recipe,submission as production_submission
 
 
 def fields(i,**values):
@@ -20,6 +20,13 @@ def fields(i,**values):
 
 def service(i,*,available=True):
     return ForecastService(i.connect,i.accounts,model='test-model',provider_available=available)
+
+
+def submission(i, recipe):
+    # Forecast inputs must remain within the rolling reporting window.
+    with i.connect() as connection:
+        day=connection.execute('SELECT CURRENT_DATE').fetchone()[0].isoformat()
+    return {**production_submission(i,recipe),'businessDate':day}
 
 
 def test_manual_generate_is_store_scoped_idempotent_and_sparse_without_fake_analysis(inventory):
