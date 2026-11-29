@@ -141,4 +141,9 @@ def test_cancel_preserves_queued_old_package_measurement_before_closing_count(pa
     expect(page.get_by_role('button',name='All saved entries synced',exact=True)).to_be_visible()
     fresh = i.counts.dashboard(i.tokens['owner'])['openCount']
     assert fresh['id']!=count['id']
-    assert line_for(i,fresh['id'],product['id'])['containerAmount']=='7'
+    # New UI-started counts use the one-pass shelf workflow; the cancelled
+    # two-pass count above deliberately retains its original back entry.
+    assert fresh['workflow']=='single'
+    fresh_line = line_for(i,fresh['id'],product['id'],area='single')
+    assert fresh_line['containerAmount']=='7' and fresh_line['quantity'] is None
+    assert fresh_line['packages'][0]['amount']=='7'

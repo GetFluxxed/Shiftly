@@ -123,15 +123,22 @@ def test_pending_old_count_blocks_new_count_review_and_returns_to_queued_count(p
 
     cancelled = i.counts.transition(i.tokens['owner'], old['id'], 'cancel', fields(i, version=old['version']))
     assert cancelled['state'] == 'cancelled'
-    new = start(i)
+    new = i.counts.start(i.tokens['owner'], fields(i, businessDate='2026-09-25', workflow='single'))
+    # Even a fully counted new draft cannot be submitted while an older
+    # count still has unresolved entries saved on this device.
+    new_line = next(line for line in count_lines(i, new['id']) if line['area'] == 'single')
+    new = i.counts.save(i.tokens['owner'], new['id'], new_line['id'], fields(
+        i, version=new_line['version'], entry={'mode': 'total', 'amount': '0', 'unit': 'each'}))['count']
+    assert new['state'] == 'draft' and new['countedLines'] == new['totalLines'] == 1
 
     page.unroute('**/api/mobile/**')
     page.get_by_role('button', name='Reconnect to Shiftly', exact=True).click()
     expect(page.get_by_role('button', name='Counts waiting to sync', exact=True)).to_be_visible()
     page.goto(url + f'/counts/{new["id"]}/review')
     expect(page.get_by_text('Sync or resolve your saved entries before reviewing this count.', exact=True)).to_be_visible()
-    expect(page.get_by_role('button', name='Submit for review', exact=True)).to_have_count(0)
+    expect(page.get_by_role('button', name='Submit for review', exact=True)).to_be_disabled()
     expect(page.get_by_role('button', name='Finalize inventory count', exact=True)).to_have_count(0)
+    assert i.counts.detail(i.tokens['owner'], new['id'])['state'] == 'draft'
     page.get_by_role('button', name='Return to count', exact=True).click()
 
     page.get_by_role('button', name='All', exact=True).click()

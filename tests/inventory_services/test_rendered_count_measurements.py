@@ -193,7 +193,7 @@ def test_inline_front_edit_keeps_original_reference_for_previously_observed_prod
     expect(page.get_by_label('Full container amount (kg)',exact=True)).to_have_value('6')
     page.get_by_label('Full container amount (kg)',exact=True).fill('7')
     page.get_by_role('button',name='Save',exact=True).click()
-    expect(page.get_by_text('This count keeps its original container amount because this product already has a saved entry.',exact=True)).to_be_visible()
+    expect(page.get_by_text('This count keeps its original item measurement because this product already has a saved entry.',exact=True)).to_be_visible()
     expect(page.get_by_role('textbox',name='Measured total',exact=True)).to_have_value('0.25')
     same_presenter(page)
     assert i.service.product(i.tokens['owner'],item['id'])['containerAmount']=='7'
