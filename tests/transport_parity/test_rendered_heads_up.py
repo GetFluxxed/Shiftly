@@ -54,8 +54,10 @@ def test_manager_opens_store_heads_up_creates_edits_and_returns_to_store(page, n
     page.get_by_role('button', name='Refresh Heads Up', exact=True).click()
     expect(page.get_by_text('Delivery moved to noon.', exact=True)).to_be_visible()
     today = page.get_by_test_id('workspace-scroll')
-    for title in ('Shift reports', 'Inventory', 'Manage team', 'Account'):
+    for title in ('Shift reports', 'Inventory', 'Manage team', 'Checklists'):
         expect(today.get_by_role('button', name=title, exact=True)).to_be_visible()
+    expect(today.get_by_role('button', name='Account', exact=True)).to_have_count(0)
+    expect(page.get_by_role('navigation').get_by_role('button', name='Account', exact=True)).to_be_visible()
     screenshot(page, f'today-grid-{width}.png')
 
 
@@ -73,7 +75,7 @@ def test_crew_sees_announcement_on_today_and_cannot_edit(page, native_accounts):
     expect(page.get_by_text('Check freezer two before opening.', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Edit Heads Up', exact=True)).to_have_count(0)
     expect(page.get_by_label('Message', exact=True)).to_have_count(0)
-    page.get_by_role('button', name='Back to today', exact=True).click()
+    page.get_by_role('button', name='Back to Today', exact=True).click()
     expect(page.get_by_role('button', name='Refresh Heads Up', exact=True)).to_be_visible()
 
 
@@ -83,7 +85,8 @@ def test_non_staff_never_fetch_or_display_heads_up_even_on_direct_route(page, na
     requests = []
     page.on('request', lambda r: requests.append(r.url) if '/api/mobile/heads-up' in r.url else None)
     page.goto(base + '/today?as=' + username)
-    expect(page.get_by_test_id('workspace-scroll').get_by_role('button', name='Account', exact=True)).to_be_visible()
+    expect(page.get_by_role('navigation').get_by_role('button', name='Account', exact=True)).to_be_visible()
+    expect(page.get_by_test_id('workspace-scroll').get_by_role('button', name='Account', exact=True)).to_have_count(0)
     expect(page.get_by_role('heading', name='Heads Up', exact=True)).to_have_count(0)
     page.goto(base + '/heads-up?as=' + username)
     expect(page.get_by_text('Heads Up is unavailable', exact=True)).to_be_visible()

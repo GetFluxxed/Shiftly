@@ -42,8 +42,13 @@ def native_inventory(inventory,inventory_bundle):
                 self.send_response(200);self.send_header('Content-Type','text/javascript');self.end_headers();self.wfile.write(inventory_bundle)
             else:
                 role='crew' if 'crew' in urlparse(self.path).query else 'owner'
-                html='<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>'
-                html+='<script>window.__testToken='+json.dumps(i.tokens[role])+'</script><script src="/app.js"></script>'
+                # Match Expo's viewport-sized application root. Without this,
+                # SafeAreaProvider measures the full scrollable document as its
+                # frame, inventing a bottom inset after a short-window resize.
+                html=('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+                      '<style>html,body,#root{height:100%;margin:0}#root{display:flex;flex:1}</style>'
+                      '</head><body><div id="root"></div>')
+                html+='<script>window.__testToken='+json.dumps(i.tokens[role])+'</script><script src="/app.js"></script></body></html>'
                 self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers();self.wfile.write(html.encode())
         do_GET=run
         do_POST=run
