@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 import psycopg
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.inventory.receiving import ReceivingService
 from backend.shiftly.runtime.migrate import migrate
@@ -134,9 +135,10 @@ def test_posted_count_makes_projection_reviewable_until_explicit_rebase(inventor
     draft = service.create(inventory.tokens['owner'], fields(
         inventory, supplier='Dairy', invoiceNumber='2', lines=[invoice_line(product, quantity='2', unit='kg')]))
     count = inventory.counts.start(inventory.tokens['owner'], fields(inventory, businessDate='2026-10-25'))
-    line = inventory.counts.lines(inventory.tokens['owner'], count['id'])['items'][0]
+    line = back_line(inventory, count['id'])
     saved = inventory.counts.save(inventory.tokens['owner'], count['id'], line['id'], fields(
         inventory, version=line['version'], entry={'mode': 'total', 'amount': '10', 'unit': 'kg'}))
+    saved['count'] = complete_front_zero(inventory, saved['count'])
     reviewed = inventory.counts.transition(inventory.tokens['owner'], count['id'], 'review', fields(
         inventory, version=saved['count']['version']))
     inventory.counts.transition(inventory.tokens['owner'], count['id'], 'post', fields(

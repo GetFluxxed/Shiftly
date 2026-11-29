@@ -1,6 +1,7 @@
 """Rendered counts cover every active catalog product, including no-shelf items."""
 from playwright.sync_api import expect
 
+from tests.inventory_services.test_counts import back_line, count_lines
 from tests.inventory_services.test_counts import fields, start
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 from tests.inventory_services.test_rendered_offline_counts import enter_total, place, product, shelf
@@ -46,7 +47,7 @@ def test_count_starts_with_active_catalog_and_no_shelf_filter_requires_explicit_
     expect(saved_row.get_by_text('0 items', exact=True)).to_be_visible()
 
     count_id = i.counts.dashboard(i.tokens['owner'])['openCount']['id']
-    lines = {line['productId']: line for line in i.counts.lines(i.tokens['owner'], count_id)['items']}
+    lines = {line['productId']: line for line in count_lines(i,count_id) if line['area']=='single'}
     assert lines[first['id']]['quantity'] == '0'
     assert lines[second['id']]['quantity'] is None
     assert archived['id'] not in lines
@@ -56,7 +57,7 @@ def test_reconnect_appends_new_catalog_product_without_losing_queued_entry(page,
     url, i = native_inventory
     original_product = product(i, 'Original cocoa', 'ORIGINAL-COCOA')
     count = start(i)
-    original_line = i.counts.lines(i.tokens['owner'], count['id'])['items'][0]
+    original_line = back_line(i, count['id'])
 
     page.goto(url + f'/counts/{count["id"]}')
     expect(page.get_by_role('button', name='Count Original cocoa · Unassigned', exact=True)).to_be_visible()
@@ -85,7 +86,7 @@ def test_reconnect_appends_new_catalog_product_without_losing_queued_entry(page,
         'button', name='Count Original cocoa · Unassigned', exact=True)
     expect(original_row.get_by_text('5 items', exact=True)).to_be_visible()
 
-    lines = {line['productId']: line for line in i.counts.lines(i.tokens['owner'], count['id'])['items']}
+    lines = {line['productId']: line for line in count_lines(i,count['id']) if line['area']=='back'}
     assert lines[original_product['id']]['id'] == original_line['id']
     assert lines[original_product['id']]['quantity'] == '5'
     assert lines[original_product['id']]['version'] == 2

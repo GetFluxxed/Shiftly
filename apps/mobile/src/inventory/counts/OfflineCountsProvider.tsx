@@ -22,6 +22,7 @@ export function OfflineCountsProvider({ session, storage, children }: PropsWithC
     context: () => ({ status: session.getSnapshot().status, owner: ownerFor(session) }),
     api: countsApi(session.request),
     canIncludeCatalog: () => !!session.getSnapshot().actor?.capabilities.includes('counts.submit'),
+    canEnableTwoPass: () => !!session.getSnapshot().actor?.capabilities.includes('counts.approve'),
     revalidate: async () => {
       await session.refreshAccess();
       if (session.getSnapshot().status !== 'ready') throw new ApiError('Reconnect to sync your saved counts.');
@@ -53,7 +54,7 @@ export function OfflineCountsProvider({ session, storage, children }: PropsWithC
       const state = controller.getSnapshot();
       const canIncludeCatalog = session.getSnapshot().actor?.capabilities.includes('counts.submit');
       if (state.pendingLineIds.length || (state.count && state.count.totalLines > state.lines.length)
-          || (canIncludeCatalog && state.count?.catalogProductsAvailable)) {
+          || (canIncludeCatalog && (state.count?.catalogProductsAvailable || state.count?.catalogRefreshAvailable))) {
         void controller.sync().catch(() => undefined);
       }
     };

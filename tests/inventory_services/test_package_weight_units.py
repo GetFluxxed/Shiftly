@@ -141,7 +141,7 @@ def test_upgrade_024_preserves_existing_metric_package_and_stock(empty_database,
             (business_id,store_id,product_id,count_id,quantity,base_unit,counted_on,version,last_movement_id,last_counted_at)
             VALUES(%s,%s,%s,%s,12.5,'kg','2026-10-01',1,%s,NOW())""",
             (business, store, product_id, count_id, movement_id))
-    assert migrate(connect) == ['024_inventory_package_weight_units.sql']
+    assert migrate(connect) == [path.name for path in sorted(MIGRATIONS.glob('*.sql')) if path.name >= '024_']
     with connect() as connection:
         assert connection.execute('''SELECT p.container_amount,p.container_label_amount,k.amount,k.label_amount,b.quantity
             FROM inventory_products p JOIN inventory_packages k ON k.product_id=p.id

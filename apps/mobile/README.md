@@ -165,6 +165,15 @@ platform. These scripts do not create a signed distribution build. The developme
 machine used through 2026-10 had no Xcode/Android SDK, so simulator and device
 validation must be recorded separately on a suitable host.
 
+### Expo Go account connection
+
+The app is linked to the existing `@shiftli/shiftly` Expo project through
+`app.json`. Sign Expo CLI and Expo Go into an account with access to that project.
+Start the LAN server in normal development mode; `EXPO_OFFLINE=1` can prevent
+account-backed manifest signing, and `CI=1` disables live reload. After changing
+the Expo project link, restart the development server so its registered session
+uses the same project. Keep development traffic on the private LAN.
+
 ### Expo Go SDK compatibility
 
 If Expo Go reports an SDK mismatch, compare its supported SDK with the `expo`
@@ -456,6 +465,22 @@ so test by opening Count before entering the storage area. A signed installed
 build needs separate cold-launch/keychain testing. See the
 [count contract](../../docs/archive/inventory-counts.md#durable-mobile-counting--2026-10-22).
 
+## Daily manager checklist
+
+Today → Checklists replaces the Account home tile; Account remains in the bottom
+navigation. Managers and owners select Opening, Midday or Closing. Each has
+individual progress and notes for that account/store/day, with
+tap-to-complete rows, notes and a three-flavor tasting log. Completed rows are
+muted and can be unchecked. Saves require a connection; an uncertain save offers
+a same-request retry, and a stale record requires reload. The phone’s local date
+selects the day. Saved records survive reopening; unsaved note drafts are restored
+only against their original account/store/date/walkthrough/version. Once all checks
+are saved, **Complete checklist** submits that walkthrough; the other two remain
+available. Submitted walkthroughs are read-only and appear in **Reports → Checklists** for managers and
+owners with report access at that store. The inbox groups reports by checklist
+date; details show the submitted sections, notes and tasting log. The next day has three fresh
+walkthroughs. Earlier daily records remain accessible as Earlier walkthrough.
+
 ## Device testing
 
 Exports, unit tests and browser-rendered journeys do not establish device behavior.
@@ -470,6 +495,12 @@ session, API revision and date. The pilot device matrix is an
   previously failing labels, and background/return.
 - Mixed package/partial counts, count review and posting.
 - Recipe editing; production review, confirmation and reversal.
+- Today → Checklists: complete/undo, notes/tastings, background/reopen, local
+  midnight rollover, personal account separation and failed-save recovery;
+  complete a full checklist, verify its report and notes in Reports → Checklists,
+  verify it stays read-only and a retried completion does not duplicate the report;
+  finish Opening, switch to fresh Midday/Closing, verify separate notes and progress
+  and all three reports under the same date heading.
 - A lost connection during a save, followed by recovery.
 - Minimize/return and force-close/relaunch with unsaved drafts.
 - Keyboard, text scaling, screen reader basics and tablet landscape.

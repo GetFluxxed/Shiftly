@@ -325,6 +325,21 @@ test('inventory checkpoints preserve safe immediate origins and drop inaccessibl
   assert.equal(savedRoute('/stock', { inventoryTrail }, actor({ capabilities: [] })), null);
 });
 
+test('generic app checkpoints preserve only role-authorized return parents', () => {
+  const owner = actor({ role: 'owner', capabilities: ['inventory.view', 'catalog.manage', 'production.view', 'production.submit'] });
+  const appTrail = JSON.stringify([{ pathname: '/today' }, { pathname: '/time-tracking' },
+    { pathname: '/production/run' }, { pathname: '/catalog/new' }]);
+  assert.deepEqual(savedRoute(`/catalog/${UUID_A}`, { appTrail, token: 'secret' }, owner), {
+    pathname: `/catalog/${UUID_A}`, params: { appTrail },
+  });
+  assert.deepEqual(savedRoute(`/catalog/${UUID_A}`, { appTrail }, actor()), {
+    pathname: `/catalog/${UUID_A}`, params: { appTrail: JSON.stringify([{ pathname: '/today' }]) },
+  });
+  assert.deepEqual(savedRoute('/reports', { appTrail: JSON.stringify([{ pathname: '/team/7' }, { pathname: '/today' }]) }, actor()), {
+    pathname: '/reports', params: { appTrail: JSON.stringify([{ pathname: '/today' }]) },
+  });
+});
+
 
 test('sixty invoice lines persist with retry identity while other entry and total limits remain bounded', async () => {
   const storage = new MemoryStorage();
@@ -357,4 +372,21 @@ test('invoice restoration retains authorized parents and drops receiving routes 
   assert.equal(savedRoute('/incoming', {}, actor()), null);
   assert.equal(savedRoute('/catalog', {inventoryTrail:trail}, actor())?.params?.inventoryTrail,
     JSON.stringify([{pathname:'/today'}]));
+});
+
+
+test('bounded checklist notes restore only against the original record version', async () => {
+  const storage = new MemoryStorage();
+  const controller = new WorkspaceController(storage, () => NOW);
+  await open(controller);
+  const initial = { sectionId: '', notes: { immediateAttention: '', uniformFollowUp: '', correctiveActions: '', delegatedTasks: '', handoff: '' },
+    tastings: Array.from({length: 3}, () => ({flavor: '', consistency: '', notes: ''})) };
+  const draft = { sectionId: 'follow-up', notes: Object.fromEntries(Object.keys(initial.notes).map(key => [key, '🍨'.repeat(2000)])),
+    tastings: Array.from({length: 3}, () => ({flavor: '🍨'.repeat(120), consistency: '🍨'.repeat(300), notes: '🍨'.repeat(600)})) };
+  controller.write('checklists.editor', draft, 'user:store:day:1', controller.getSnapshot().scope);
+  assert.equal(await controller.flush(), true);
+  const reopened = new WorkspaceController(storage, () => NOW);
+  await open(reopened);
+  assert.deepEqual(reopened.read('checklists.editor', initial, 'user:store:day:1'), draft);
+  assert.deepEqual(reopened.read('checklists.editor', initial, 'user:store:day:2'), initial);
 });

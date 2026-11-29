@@ -13,6 +13,7 @@ import {
   type ContainerUnit, type MeasurementContext, type MeasurementInput, type Product, type StockUnit,
 } from './api';
 import { useInventory } from './shared';
+import { canonicalItemWeightKg, shiftDecimal } from './itemWeight';
 
 const countingUnits: { value: StockUnit; label: string }[] = [
   { value: 'each', label: 'Each' },
@@ -26,7 +27,7 @@ const weightUnits: { value: ContainerUnit; label: string }[] = [
 ];
 
 export function ProductMeasurementModal({ item, onClose, onSaved }: {
-  item: Product | null;
+  item: Pick<Product, 'id' | 'name' | 'version'> | null;
   onClose: () => void;
   onSaved: (product: Product) => void | Promise<void>;
 }) {
@@ -34,20 +35,26 @@ export function ProductMeasurementModal({ item, onClose, onSaved }: {
   return <ProductMeasurementEditor key={`${item.id}:${item.version}`} item={item} onClose={onClose} onSaved={onSaved} />;
 }
 
-function ProductMeasurementEditor({ item, onClose, onSaved }: {
-  item: Product;
+export function ProductMeasurementEditor({ item, onClose, onSaved, embedded = false, closeRequest, initialSection = 'amount' }: {
+  item: Pick<Product, 'id' | 'name' | 'version'>;
   onClose: () => void;
   onSaved: (product: Product) => void | Promise<void>;
+  embedded?: boolean;
+  closeRequest?: React.RefObject<() => void>;
+  initialSection?: 'amount' | 'weight';
 }) {
   const { api, identity, canEdit } = useInventory();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const headingRef = React.useRef<ViewInstance>(null);
+  const weightRef = React.useRef<ViewInstance>(null);
   const mounted = React.useRef(true);
   const [context, setContext] = React.useState<MeasurementContext | null>(null);
   const [targetUnit, setTargetUnit] = React.useState<StockUnit | null>(null);
   const [amount, setAmount] = React.useState('');
   const [amountUnit, setAmountUnit] = React.useState<ContainerUnit>('each');
+  const [weight, setWeight] = React.useState('');
+  const [weightUnit, setWeightUnit] = React.useState<'g' | 'kg'>('g');
   const [acknowledgeRecipes, setAcknowledgeRecipes] = React.useState(false);
   const [attemptedBlockedChange, setAttemptedBlockedChange] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
@@ -65,6 +72,8 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
     setTargetUnit(supportedUnit);
     setAmount(supportedUnit ? product.containerLabelAmount ?? product.containerAmount ?? '' : '');
     setAmountUnit(product.containerLabelUnit ?? supportedUnit ?? 'each');
+    setWeight(product.weightPerEachKg ? shiftDecimal(product.weightPerEachKg, 3) || '' : '');
+    setWeightUnit('g');
     setAcknowledgeRecipes(false);
     setAttemptedBlockedChange(false);
     setStale(false);
@@ -84,13 +93,24 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
   }, [api, applyContext, item.id]);
 
   React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => {
+    if (Platform.OS === 'web' || loading || initialSection !== 'weight') return;
+    const node = findNodeHandle(weightRef.current);
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+  }, [initialSection, loading]);
 
   const focusHeading = () => {
+    if (Platform.OS === 'web') return;
     const node = findNodeHandle(headingRef.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
   };
   const locked = saving || loading;
   const close = () => { if (!saving) onClose(); };
+  React.useLayoutEffect(() => {
+    if (!embedded || !closeRequest) return;
+    closeRequest.current = saving ? () => undefined : close;
+    return () => { closeRequest.current = () => undefined; };
+  }, [closeRequest, embedded, saving]);
 
   if (!canEdit) return null;
   const phone = width < 700;
@@ -101,12 +121,15 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
   const originalAmountUnit = product?.containerLabelUnit ?? product?.baseUnit;
   const amountChanged = Boolean(product && (amount.trim() !== originalAmount
     || (amount.trim() && amountUnit !== originalAmountUnit)));
+  const weightKg = weight.trim() ? canonicalItemWeightKg(weight, weightUnit) : null;
+  const weightChanged = Boolean(product && targetUnit === 'each' && weightKg !== (product.weightPerEachKg ?? null));
   const hasExistingPackage = Boolean(product?.containerAmount);
   const amountRequired = Boolean(product && hasExistingPackage && !amount.trim());
   const validAmount = !amount.trim() || (amountUnit === 'each' ? /^\d{1,9}$/.test(amount.trim())
     : new RegExp(`^\\d{1,9}(?:\\.\\d{1,${amountUnit === 'lb' ? 6 : 9}})?$`).test(amount.trim())) && Number(amount.trim()) > 0;
   const recipesNeedAcknowledgement = Boolean(baseChanged && context && context.recipeCount > 0);
-  const changed = baseChanged || amountChanged;
+  const validWeight = !weight.trim() || weightKg !== null;
+  const changed = baseChanged || amountChanged || weightChanged;
   const dialogName = product?.name ?? item.name;
 
   const chooseCountingUnit = (value: StockUnit) => {
@@ -122,6 +145,11 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
     setAttemptedBlockedChange(false);
     setError(null);
   };
+  const chooseWeightUnit = (value: 'g' | 'kg') => {
+    if (saving || value === weightUnit) return;
+    setWeight(weight ? shiftDecimal(weight, value === 'g' ? 3 : -3) ?? weight : '');
+    setWeightUnit(value); setError(null);
+  };
   const chooseAmountUnit = (value: ContainerUnit) => {
     if (saving || value === amountUnit) return;
     setAmountUnit(value);
@@ -129,7 +157,7 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
     setError(null);
   };
   const save = async () => {
-    if (!context || !product || !targetUnit || !changed || amountRequired || !validAmount
+    if (!context || !product || !targetUnit || !changed || amountRequired || !validAmount || !validWeight
       || (recipesNeedAcknowledgement && !acknowledgeRecipes) || saving || stale) return;
     setSaving(true);
     setError(null);
@@ -140,9 +168,10 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
           baseUnit: targetUnit,
           containerAmount,
           ...(containerAmount ? { containerUnit: amountUnit } : {}),
+          weightPerEachKg: targetUnit === 'each' ? weightKg : null,
           acknowledgeRecipes,
         } satisfies MeasurementInput, identity)
-        : await api.editProduct(product, product.name, product.sku, identity, containerAmount, amountUnit);
+        : await api.editProduct(product, product.name, product.sku, identity, containerAmount, amountUnit, targetUnit === 'each' ? weightKg : null);
       await onSaved(saved);
       if (mounted.current) onClose();
     } catch (failure) {
@@ -154,11 +183,7 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
     }
   };
 
-  return <Modal visible transparent animationType={phone ? 'slide' : 'fade'} statusBarTranslucent
-    onShow={focusHeading} onRequestClose={close} accessibilityViewIsModal>
-    <View style={[styles.layer, phone ? styles.phoneLayer : styles.wideLayer]}>
-      <View style={styles.backdrop} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+  const editor = <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[styles.dialog, phone
           ? [styles.sheet, { maxHeight: Math.max(0, height - insets.top - 12), paddingBottom: insets.bottom }]
           : [styles.centered, { maxHeight: Math.max(0, height - insets.top - insets.bottom - 48) }]]}>
@@ -213,6 +238,20 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
             {amountRequired ? <Notice message="Enter the full container amount for the existing package." kind="error" /> : null}
             {!validAmount ? <Notice message={amountUnit === 'each'
               ? 'Enter a positive whole number of items.' : 'Enter a positive container amount.'} kind="error" /> : null}
+            {targetUnit === 'each' ? <>
+              <View style={styles.section} accessibilityRole="radiogroup" accessibilityLabel="Weight per item unit">
+                <View ref={weightRef} accessible accessibilityRole="header" accessibilityLabel="Weight per item"><Body>Weight per item</Body></View>
+                <View style={styles.options}>{(['g', 'kg'] as const).map(unit => <Pressable key={unit}
+                  accessibilityRole="radio" accessibilityLabel={unit} accessibilityState={{ checked: weightUnit === unit, disabled: locked }}
+                  disabled={locked} onPress={() => chooseWeightUnit(unit)} style={[styles.option, weightUnit === unit && styles.selectedOption]}>
+                  <Ionicons name={weightUnit === unit ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={colors.primary} accessible={false} />
+                  <Text style={styles.optionText}>{unit}</Text>
+                </Pressable>)}</View>
+              </View>
+              <Field label={`Weight per item (${weightUnit})`} accessibilityLabel="Weight per item" value={weight} onChangeText={setWeight}
+                keyboardType="decimal-pad" maxLength={weightUnit === 'g' ? 22 : 19} editable={!locked} hint="Leave blank if items are not weighed." />
+              {!validWeight ? <Notice message="Enter a positive weight per item." kind="error" /> : null}
+            </> : null}
             {targetUnit !== 'each'
               ? <Body muted>For litre-labelled containers, enter the net weight.</Body> : null}
             {recipesNeedAcknowledgement ? <>
@@ -232,11 +271,17 @@ function ProductMeasurementEditor({ item, onClose, onSaved }: {
         <View style={styles.footer}>
           <View style={styles.button}><Button title="Cancel" variant="quiet" disabled={saving} onPress={close} /></View>
           <View style={styles.button}><Button title="Save" loading={saving}
-            disabled={loading || !context || !targetUnit || !changed || amountRequired || !validAmount
+            disabled={loading || !context || !targetUnit || !changed || amountRequired || !validAmount || !validWeight
               || (recipesNeedAcknowledgement && !acknowledgeRecipes) || stale}
             onPress={() => { void save(); }} /></View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingView>;
+  if (embedded) return editor;
+  return <Modal visible transparent animationType={phone ? 'slide' : 'fade'} statusBarTranslucent
+    onShow={focusHeading} onRequestClose={close} accessibilityViewIsModal>
+    <View style={[styles.layer, phone ? styles.phoneLayer : styles.wideLayer]}>
+      <View style={styles.backdrop} />
+      {editor}
     </View>
   </Modal>;
 }

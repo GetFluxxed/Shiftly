@@ -134,6 +134,11 @@ class InventoryService:
 
     def create_product(self, token, fields):
         data = valid.product_fields(fields, creating=True)
+        if 'weightPerEachKg' in data:
+            if data['weightPerEachKg'] is not None and data['baseUnit'] != 'each':
+                valid.invalid('Only item-based products can have an individual item weight.')
+            data['weightPerEachKg'] = (decimal_text(amount(data['weightPerEachKg'],label='Individual item weight'))
+                                       if data['weightPerEachKg'] is not None else None)
         if 'containerAmount' in data:
             canonical, label, unit = package_amount(data['containerAmount'], data['baseUnit'], data.get('containerUnit'))
             data['containerAmount'] = canonical
@@ -178,6 +183,12 @@ class InventoryService:
         def change(connection, actor):
             before = self._unlinked(self._found(self.repository.product(connection, actor.business_id, product_id)))
             valid.current(before, expected)
+            if 'weightPerEachKg' not in data:
+                data['weightPerEachKg'] = before['weightPerEachKg']
+            elif data['weightPerEachKg'] is not None:
+                if before['baseUnit'] != 'each':
+                    valid.invalid('Only item-based products can have an individual item weight.')
+                data['weightPerEachKg'] = decimal_text(amount(data['weightPerEachKg'],label='Individual item weight'))
             self._reserve(connection, actor, product_id, data['sku'])
             if 'containerAmount' not in data:
                 canonical, label, unit = before['containerAmount'], before['containerLabelAmount'], before['containerLabelUnit']

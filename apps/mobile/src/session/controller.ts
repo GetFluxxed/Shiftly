@@ -319,6 +319,8 @@ export class SessionController {
   request = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
     const actor = this.state.actor, token = this.token, version = this.epoch;
     if (this.state.status !== 'ready' || !actor || !token) throw stale();
+    if (options.expectedActor && (options.expectedActor.userId !== actor.userId
+        || options.expectedActor.storeId !== actor.storeId)) throw stale();
     try {
       const body = options.method === 'POST' ? { ...options.body, expectedStoreId: actor.storeId } : options.body;
       const value = await this.transport.send<T>(path, { ...options, body }, token);

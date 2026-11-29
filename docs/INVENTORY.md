@@ -59,11 +59,24 @@ movements), `backend/shiftly/production/`, `backend/shiftly/forecasts/`, and
 - **Full-container amount** (`containerAmount`) is the net contents of one full
   container in the base unit. It is a reference, never an amount on hand. Unknown
   stays `null`, never zero.
+- **Weight per item** (`weightPerEachKg`) is an optional positive kilogram
+  reference for an `each` product, editable in grams or kilograms. Pieces × item
+  weight gives kg; kg ÷ item weight gives item equivalents. Weighted products can
+  be counted as fractional items or weighed in g/kg, including loose partials
+  beside full packages. Stock and package contents remain canonical in items.
+  Products without a weight retain whole-item counting. The count and stock UI
+  presents kg first and item equivalents alongside it when a weight is available.
+  Weighted entry inputs allow nine decimal places; other count inputs retain six.
+  Kilograms round half-up to nine places before division, and derived item
+  equivalents round half-up to nine places. A positive amount that becomes zero
+  at that precision is rejected. Original entered amounts/units remain evidence;
+  weighed entries also retain their authoritative kg quantity. Kilogram projections
+  support 24 integer digits; canonical stock quantities retain their existing bounds.
 - **Packages** are named, versioned conversions into the base unit, with reserved
   barcodes. There are at most 40 options per product, including archived ones. A
   case may contain a whole number of one leaf package; packaging cannot nest
-  further. Package edits bump the product version, so open counts cannot finalize
-  against changed configuration.
+  further. Package edits bump the product version. Draft counts reconcile safe
+  catalog changes before finalization while preserving saved conversion references.
 - **Package labels** may be entered in `each`, `g`, `kg` or `lb`.
   - Pounds convert with the exact factor 0.45359237 kg/lb. The canonical amount
     is rounded half-up once, at configuration time, to nine decimals. The original
@@ -119,32 +132,88 @@ reviewing a preview of units, package sizes and affected shelves.
 
 **Session rules**
 
-- There is one open whole-store count per store. It snapshots every active store
-  product at each active shelf placement, or at one "Unassigned" location.
+- There is one open whole-store count per store. New counts use the `single`
+  workflow: one observation for each existing shelf placement, or one
+  **Unassigned** observation when the product has no active placement. This is the
+  existing compact list/search workflow; it does not require separate back-stock
+  and front-partial passes. Historical `back_front` counts remain readable and
+  retain their required front behavior when explicitly selected through a legacy
+  API request.
 - The snapshot captures names, units, container/package references, versions and
   previous balances (nullable).
-- Lines are never added or removed mid-session. Configuration or stock changes
-  make the count stale; cancel it and start a new one.
+- While a count is a draft, new active catalog products can join the count.
+  Name/SKU edits and container/package setup can be reconciled without restarting
+  the count. Existing product IDs, base units and shelf locations must
+  still match; product removal/archive, unit changes and shelf changes remain
+  conflicts. Posted-stock baseline changes still require a fresh count.
+- Reconciliation refreshes container/package references only for products with
+  no saved observations. Once any line for a product has been counted (including
+  explicit zero), that product keeps its original references for this count.
+  Names, SKUs and the acknowledged catalog version may update; saved entries,
+  quantities, observers, timestamps and stock baselines are never recalculated.
+  The acknowledged product version describes the catalog metadata, not the origin
+  of frozen conversion references, which remain stored in the count snapshot.
+- A missing weight per item may be attached to an already observed draft product:
+  existing item quantities and observations remain unchanged and gain a kg
+  equivalent. Once a weight exists and any observation is saved, later edits keep
+  that weight frozen for this count. Posted history never gains a retroactive
+  weight. Current Inventory projects kg using the current catalog weight; historical
+  count locations use their count's saved weight.
+- Changed references increment the affected line versions, so an older device
+  cannot silently save a measurement using a different package size or item weight.
 
 **Entering counts**
 
-- Each line starts uncounted, and saving zero requires confirmation.
-- An entry is one of:
-  - a measured total;
-  - full containers plus a net partial; or
-  - package counts plus loose items or a net partial.
-- Mass partials accept g or kg (packaging excluded) and convert exactly. `each`
-  quantities are whole numbers.
-- A case's contents are counted once. Opening a case changes the breakdown, not
-  the total. The software cannot detect a person physically counting an object
-  twice.
+- Each line starts uncounted, and saving zero requires confirmation. One saved
+  amount (including an explicit zero) completes that line; other uncounted lines
+  still block submission and posting.
+- The count modal accepts up to three optional amount sets. Each set has stacked
+  **Container**, **Units** and **KG** fields. Container uses actual case packaging
+  when configured, otherwise the designated container. Units uses remaining
+  configured sleeve/package references, or individual items for `each` products.
+  KG accepts measured net weight for mass products or weighted `each` products.
+  References are snapshotted for the count and unavailable fields stay disabled.
+  Individual item quantities may be fractional when an item weight is saved.
+  Blank fields and empty extra sets are omitted; they never become fabricated zeroes.
+- The additive wrapper is stored as `{mode: "amounts", amounts: [...]}`. Its
+  one to nine flat entries are existing atomic total/container/package entries; their sum is the
+  exact canonical quantity and authoritative kg where applicable. The original
+  amount and unit remain evidence, and configured bounds still apply.
+- Editing a saved amount replaces that line observation atomically. Retrying a
+  completed save cannot append the same amount a second time.
+- Mass partials accept g or kg (packaging excluded). Unweighted `each` quantities
+  are whole numbers; products with a saved item weight also accept fractional item
+  equivalents and measured g/kg, using the decimal rounding rules above.
+- Authorized catalog editors can change a full-container amount directly from a
+  draft count entry. The typed draft survives the editor roundtrip, while saved
+  observations sync before editing. The new reference becomes usable only after
+  a verified count refresh and remains subject to the product-wide freeze above.
+  An already-open entry cannot save against silently changed conversion references.
+- Staff with both count-entry and shelf-management access can assign an Unassigned
+  entry to an existing shelf directly from its modal. This explicit
+  first assignment updates the catalog placement and the draft location atomically,
+  preserving its ID, quantity, entered measurement, observer and observation time.
+  It increments the line version and does not add stock or duplicate a count line.
+  Already assigned locations cannot be moved this way. The legacy `back_front`
+  front observation cannot be moved this way either.
+- Cases and full packages are counted whole. Opening a case changes the
+  breakdown, not the total. Weighted `each` quantities may be fractional; the
+  software cannot detect a person physically counting an object twice.
 - Worked example: two 6 kg containers plus a 1,250 g net partial is 13.25 kg.
 
 **Lifecycle**
 
 - The lifecycle is draft → review → posted, with reopen (review → draft) and cancel.
-- Every required line must be counted before review and posting.
+- Every required line must be counted before submitting for review or posting.
+  Review remains visible throughout the count and shows saved additive amounts
+  after they sync; incomplete lines remain unknown rather than becoming zero. The
+  server enforces completion.
 - Drafts and review never change stock.
+- Cancellation is available from Count options without finishing the count.
+  The app first uploads pending measurements against their original references,
+  then cancels with the latest count version. A genuine concurrent-edit conflict
+  or unresolved write remains recoverable and is never discarded automatically.
+  Catalog changes alone do not prevent cancellation.
 - Posting rechecks versions, scope, completeness and authority. It then writes
   observations, immutable movements and balances in one transaction.
 
@@ -158,6 +227,23 @@ reviewing a preview of units, package sizes and affected shelves.
 - Counts assume a stable stock cutoff, normally after service. Reconciling during
   active service is deferred.
 
+**Existing counts and offline saves**
+
+- Existing JSONB count observations preserve earlier `single` and `back_front`
+  counts with their original measurements and historical interpretation; no data
+  migration is needed. Already combined quantities and posted/cancelled history
+  are never rewritten.
+- Older `back_front` drafts retain their two-pass requirements and can still be
+  read or handled through the explicit legacy API compatibility path. No current
+  count action converts them or rewrites posted/cancelled history.
+- The app syncs or resolves pending saves before review and downloads the complete
+  revised snapshot. Offline count entry remains additive; review/posting remain
+  online.
+- Pending observations sync before draft catalog reconciliation. This preserves
+  the references used while offline; the app then downloads refreshed details even
+  when no products were added. Another device's earlier reference refresh produces
+  a normal stale-line conflict rather than reinterpreting the queued measurement.
+
 ## Stock and movements
 
 - `inventory_stock_movements` is immutable history.
@@ -168,6 +254,29 @@ reviewing a preview of units, package sizes and affected shelves.
   storewide balance, not a per-shelf balance.
 - Count posting and production share a store lock. A production change makes an
   older open count stale, even if a reversal returns the same quantity.
+
+### Temporary owner reset
+
+Current Inventory offers an owner-only **Reset inventory** action for feature
+testing. The confirmation names the selected store and previews the number of
+existing stock balances. It sets every existing balance in that store to zero,
+including archived products and products outside the current search or shelf
+filter. Products without an opening count remain uncounted (`N/A`).
+
+Products, packages, container references, shelves, counts, invoices and historical
+records are retained. Each balance receives an immutable `reset` movement with
+the owner's identity and a new stock version; its last physical count remains
+unchanged. Reset is not a physical count or measured consumption.
+
+The server requires the exact owner role, current selected-store authority,
+explicit confirmation and an unchanged preview fingerprint. An open draft or
+review count blocks reset; finish or cancel it first. Reset, count posting and
+production share the store lock, and retries with the same request ID recover the
+original result. A reset also prevents reversing earlier production deductions
+into the new zero balances. Use a new reviewed count to establish actual stock.
+
+This temporary action may be retired by removing its control and endpoints;
+retain the `reset` movement kind and historical records when doing so.
 
 ## Recipes and production
 
@@ -199,8 +308,8 @@ reviewing a preview of units, package sizes and affected shelves.
   uncertain result freezes the payload until the original log is checked or the
   exact submission is retried.
 - `production.manage` can reverse a complete confirmed log, with a reason, using
-  the original quantities. A later physical count that supersedes the log blocks
-  reversal.
+  the original quantities. A later physical count or stock reset that supersedes
+  the log blocks reversal.
 - Finished product is not received into stock automatically.
 - Scale readings will never verify production usage.
 

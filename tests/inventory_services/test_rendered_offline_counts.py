@@ -1,6 +1,7 @@
 """Rendered native count durability, offline reload, sync, and conflict recovery."""
 from playwright.sync_api import expect
 
+from tests.inventory_services.test_counts import back_line, count_lines
 from tests.inventory_services.test_counts import fields, start
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 
@@ -43,11 +44,15 @@ def test_two_offline_entries_survive_reload_and_sync_exactly(page, native_invent
     enter_total(page, 'Count Offline cocoa · Offline shelf', '4')
     enter_total(page, 'Count Offline sugar · Offline shelf', '7')
     expect(page.get_by_role('button', name='Counts waiting to sync', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Front partials', exact=True).click()
     expect(page.get_by_role('button', name='Review count', exact=True)).to_be_disabled()
+    page.get_by_role('button', name='Back stock', exact=True).click()
 
     page.reload()
     expect(page.get_by_role('button', name='Reconnect to Shiftly', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Front partials', exact=True).click()
     expect(page.get_by_role('button', name='Review count', exact=True)).to_be_disabled()
+    page.get_by_role('button', name='Back stock', exact=True).click()
     page.get_by_role('button', name='All', exact=True).click()
     expect(page.get_by_role('button', name='Count Offline cocoa · Offline shelf', exact=True).get_by_text('4 items', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Count Offline sugar · Offline shelf', exact=True).get_by_text('7 items', exact=True)).to_be_visible()
@@ -61,7 +66,7 @@ def test_two_offline_entries_survive_reload_and_sync_exactly(page, native_invent
     page.get_by_role('button', name='Close saved counts', exact=True).click()
     expect(page.get_by_role('button', name='All saved entries synced', exact=True)).to_be_visible()
 
-    saved = {line['productId']: line for line in i.counts.lines(i.tokens['owner'], count['id'])['items']}
+    saved = {line['productId']: line for line in count_lines(i,count['id']) if line['area']=='back'}
     assert saved[first['id']]['quantity'] == '4'
     assert saved[second['id']]['quantity'] == '7'
     assert saved[first['id']]['version'] == 2
@@ -73,7 +78,7 @@ def test_offline_conflict_keeps_local_quantity_until_explicit_resolution(page, n
     item = product(i, 'Conflict cocoa', 'CONFLICT-COCOA')
     location = shelf(i, 'Conflict shelf'); place(i, location['id'], item['id'])
     count = start(i)
-    original = i.counts.lines(i.tokens['owner'], count['id'])['items'][0]
+    original = back_line(i, count['id'])
 
     page.goto(url + f'/counts/{count["id"]}')
     expect(page.get_by_role('button', name='Count Conflict cocoa · Conflict shelf', exact=True)).to_be_visible()
@@ -118,15 +123,22 @@ def test_pending_old_count_blocks_new_count_review_and_returns_to_queued_count(p
 
     cancelled = i.counts.transition(i.tokens['owner'], old['id'], 'cancel', fields(i, version=old['version']))
     assert cancelled['state'] == 'cancelled'
-    new = start(i)
+    new = i.counts.start(i.tokens['owner'], fields(i, businessDate='2026-09-25', workflow='single'))
+    # Even a fully counted new draft cannot be submitted while an older
+    # count still has unresolved entries saved on this device.
+    new_line = next(line for line in count_lines(i, new['id']) if line['area'] == 'single')
+    new = i.counts.save(i.tokens['owner'], new['id'], new_line['id'], fields(
+        i, version=new_line['version'], entry={'mode': 'total', 'amount': '0', 'unit': 'each'}))['count']
+    assert new['state'] == 'draft' and new['countedLines'] == new['totalLines'] == 1
 
     page.unroute('**/api/mobile/**')
     page.get_by_role('button', name='Reconnect to Shiftly', exact=True).click()
     expect(page.get_by_role('button', name='Counts waiting to sync', exact=True)).to_be_visible()
     page.goto(url + f'/counts/{new["id"]}/review')
     expect(page.get_by_text('Sync or resolve your saved entries before reviewing this count.', exact=True)).to_be_visible()
-    expect(page.get_by_role('button', name='Submit for review', exact=True)).to_have_count(0)
+    expect(page.get_by_role('button', name='Submit for review', exact=True)).to_be_disabled()
     expect(page.get_by_role('button', name='Finalize inventory count', exact=True)).to_have_count(0)
+    assert i.counts.detail(i.tokens['owner'], new['id'])['state'] == 'draft'
     page.get_by_role('button', name='Return to count', exact=True).click()
 
     page.get_by_role('button', name='All', exact=True).click()

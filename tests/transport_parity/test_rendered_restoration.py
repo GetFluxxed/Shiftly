@@ -132,6 +132,15 @@ def test_store_switch_drops_report_draft_from_previous_scope(page, native_accoun
     page.goto(base + '/accounts?as=owner')
     open_reports(page)
     page.get_by_label('Shift notes', exact=True).fill('First-store-only handoff')
+    # The report writer is a modal sheet. Close it before navigating, and
+    # verify that close/reopen retains the first store's draft rather than
+    # accidentally clearing it before we exercise the store switch.
+    page.get_by_role('button', name='Close report writer', exact=True).click()
+    expect(page.get_by_test_id('report-composer-modal')).to_have_count(0)
+    page.get_by_role('button', name='Write a report', exact=True).click()
+    expect(page.get_by_label('Shift notes', exact=True)).to_have_value('First-store-only handoff')
+    page.get_by_role('button', name='Close report writer', exact=True).click()
+    expect(page.get_by_test_id('report-composer-modal')).to_have_count(0)
     page.get_by_role('navigation').get_by_role('button', name='Account', exact=True).click()
     page.get_by_role('button', name='Switch store', exact=True).click()
     page.once('dialog', lambda dialog: dialog.accept())

@@ -59,6 +59,8 @@ def product_fields(fields, *, creating=False):
         if fields.get('containerAmount') is None:
             invalid('A container unit requires a container amount.')
         data['containerUnit'] = fields['containerUnit']
+    if 'weightPerEachKg' in fields:
+        data['weightPerEachKg'] = fields['weightPerEachKg']
     return data
 
 

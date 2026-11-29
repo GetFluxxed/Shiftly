@@ -228,6 +228,8 @@ class ProductionService:
                     balance=balances.get(str(row['product_id']))
                     if not balance or balance['count_id']!=row['count_id']:
                         conflict('A physical count superseded this production entry, so it cannot be reversed.')
+                    if self.movements.reset_after(connection,actor,row['product_id'],row['movement_id']):
+                        conflict('A stock reset superseded this production entry, so it cannot be reversed.')
                 for row in ingredients:
                     balance=balances[str(row['product_id'])]
                     self.movements.apply(connection,actor,product_id=str(row['product_id']),base_unit=row['base_unit'],

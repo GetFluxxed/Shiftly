@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from playwright.sync_api import expect
 
-from tests.inventory_services.test_counts import fields
+from tests.inventory_services.test_counts import fields, start
 from tests.inventory_services.test_package_counts import post
 from tests.inventory_services.test_rendered_native import inventory_bundle, native_inventory
 
@@ -38,8 +38,8 @@ def test_rendered_barcode_free_pounds_product_keeps_label_and_posts_metric_stock
 
     shelf = i.service.create_shelf(i.tokens['owner'], fields(i, name='Dry goods'))
     i.service.place(i.tokens['owner'], shelf['id'], product['id'], fields(i, version=shelf['version'], active=True))
-    page.goto(url + '/counts')
-    page.get_by_role('button', name='Start store count', exact=True).click()
+    count = start(i)
+    page.goto(url + f'/counts/{count["id"]}')
     page.get_by_role('button', name='Count Sugar bags · Dry goods', exact=True).click()
     page.get_by_role('button', name='Add one Container', exact=True).click()
     page.get_by_role('button', name='Add one Container', exact=True).click()

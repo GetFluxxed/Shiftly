@@ -13,6 +13,7 @@ def product(row):
             'containerAmount': decimal_text(row['container_amount']) if row['container_amount'] is not None else None,
             'containerLabelAmount': decimal_text(row['container_label_amount']) if row['container_label_amount'] is not None else None,
             'containerLabelUnit': row['container_label_unit']}
+    result['weightPerEachKg'] = decimal_text(row['weight_per_each_kg']) if row['weight_per_each_kg'] is not None else None
     if row.get('canonical_product_id') is not None:
         result['canonicalProductId'] = str(row['canonical_product_id'])
     return result
@@ -91,17 +92,17 @@ class InventoryRepository:
 
     def create_product(self, connection, actor, product_id, fields):
         connection.execute('''INSERT INTO inventory_products
-            (id,business_id,sku,name,base_unit,container_amount,container_label_amount,container_label_unit)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''',
+            (id,business_id,sku,name,base_unit,container_amount,container_label_amount,container_label_unit,weight_per_each_kg)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
             (product_id, actor.business_id, fields['sku'], fields['name'], fields['baseUnit'], fields.get('containerAmount'),
-             fields.get('containerLabelAmount'), fields.get('containerLabelUnit')))
+             fields.get('containerLabelAmount'), fields.get('containerLabelUnit'),fields.get('weightPerEachKg')))
 
     def edit_product(self, connection, actor, product_id, fields):
         connection.execute('''UPDATE inventory_products SET name=%s,sku=%s,container_amount=%s,
-            container_label_amount=%s,container_label_unit=%s,version=version+1,updated_at=NOW()
+            container_label_amount=%s,container_label_unit=%s,weight_per_each_kg=%s,version=version+1,updated_at=NOW()
             WHERE business_id=%s AND id=%s''',
             (fields['name'], fields['sku'], fields['containerAmount'], fields.get('containerLabelAmount'),
-             fields.get('containerLabelUnit'), actor.business_id, product_id))
+             fields.get('containerLabelUnit'),fields.get('weightPerEachKg'),actor.business_id, product_id))
 
     def product_state(self, connection, actor, product_id, active):
         connection.execute('UPDATE inventory_products SET active=%s,version=version+1,updated_at=NOW() WHERE business_id=%s AND id=%s',

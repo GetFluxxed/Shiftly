@@ -21,7 +21,7 @@ def test_production_and_reversal_do_not_erase_count_provenance_or_stale_baseline
         mid=movement.apply(db,actor,product_id=product['id'],base_unit='kg',quantity_after=Decimal('8.99'),kind='production',source_id=str(uuid4()))
     stock=i.counts.stock_detail(i.tokens['owner'],product['id'])
     assert stock['quantity']=='8.99' and stock['countId']==opening['id'] and stock['stockVersion']==2
-    assert stock['lastMovement']=='production' and stock['locations']['items'][0]['quantity']=='10'
+    assert stock['lastMovement']=='production' and next(line for line in stock['locations']['items'] if line['area']=='back')['quantity']=='10'
     with i.connect() as db:
         actor=i.accounts.require_selected_store(i.tokens['owner'],'production.manage',connection=db,expected_store_id=i.stores[0])
         movement.lock_store(db,actor)

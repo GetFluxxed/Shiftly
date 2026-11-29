@@ -73,6 +73,20 @@ journeys use the explicit disposable `TEST_DATABASE_URL` above; rendered journey
 also need the mobile dependencies, Node and Playwright Chromium. Physical-device,
 signed-build and real-provider evaluations remain separate release gates.
 
+The full navigation fixture runs the real Expo Router and screen modules against
+synthetic records, without a database or a live API:
+
+```sh
+python -m pytest -q tests/inventory_services/test_rendered_full_navigation.py
+```
+
+Its route context is generated from the app directory, so route additions cannot
+silently disappear from the fixture. It checks forward/Back journeys, direct-link
+fallbacks, public account entry, access restrictions, and restored return context.
+The mobile unit suite also tests native Back callbacks with mocked platform
+boundaries. These checks do not prove physical Android Back or iOS swipe behavior;
+verify those on a device, including nested scanner steps and pending forms.
+
 Focused runtime, worker and reporting regression set:
 
 ```sh
@@ -108,6 +122,16 @@ idempotency, overlap/duplicate, accuracy and recovery criteria live in the
 [camera and invoice readiness plan](workstreams/camera-and-invoice-readiness.md).
 The stock and production tests prove their implemented rules, not physical usage
 measurement or forecast accuracy.
+
+The owner stock reset has focused service/API and rendered coverage in
+`tests/inventory_services/test_stock_reset.py` and `test_rendered_stock_reset.py`.
+These cover exact owner access, store isolation, zero-only immutable movements,
+stale previews, open-count blocking, concurrent/uncertain retries, cancellation,
+role visibility, store changes, and preservation of original count evidence.
+The 2026-10-29 local check also restored a real PostgreSQL custom archive into a
+separate disposable database and verified the reset movement, balance, original
+count metadata and migration 030 constraint. Physical-device acceptance and hosted
+deployment remain separate gates.
 
 ## Dependency locks
 

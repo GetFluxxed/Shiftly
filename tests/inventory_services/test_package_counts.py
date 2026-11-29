@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.inventory_services.test_counts import back_line, complete_front_zero
 from backend.shiftly.identity.contracts import IdentityError
 from backend.shiftly.inventory.counts.validation import measurement
 from backend.shiftly.production.service import ProductionService
@@ -25,8 +26,8 @@ def prepare(i, *, unit='each', amount='1000', amount_unit=None):
 
 
 def start(i):
-    count = i.counts.start(i.tokens['owner'], fields(i, businessDate='2026-10-01'))
-    return count, i.counts.lines(i.tokens['owner'], count['id'])['items'][0]
+    count = i.counts.start(i.tokens['owner'], fields(i, businessDate='2026-10-01',workflow='back_front'))
+    return count, back_line(i, count['id'])
 
 
 def entry(*pairs, partial='0', unit='each'):
@@ -39,6 +40,7 @@ def save(i, count, line, value):
 
 
 def post(i, count):
+    count = complete_front_zero(i, count)
     review = i.counts.transition(i.tokens['owner'], count['id'], 'review', fields(i, version=count['version']))
     return i.counts.transition(i.tokens['owner'], count['id'], 'post', fields(i, version=review['version']))
 
@@ -56,8 +58,8 @@ def test_case_box_and_partial_share_one_balance_and_keep_evidence(inventory):
     posted = post(i, result['count'])
     detail = i.counts.stock_detail(i.tokens['owner'], product['id'])
     assert detail['quantity'] == '23250'
-    assert detail['locations']['items'][0]['entry'] == result['line']['entry']
-    assert detail['locations']['items'][0]['packages'] == line['packages']
+    assert next(item for item in detail['locations']['items'] if item['area']=='back')['entry'] == result['line']['entry']
+    assert next(item for item in detail['locations']['items'] if item['area']=='back')['packages'] == line['packages']
     assert posted['state'] == 'posted'
     assert i.service.lookup_product(i.tokens['owner'], sku='SPOON-CASE')['product']['id'] == product['id']
 
@@ -71,6 +73,7 @@ def test_opening_a_case_changes_packaging_not_total(inventory):
     post(i, save(i, first, line, entry((case, 1)))['count'])
     second, line = start(i)
     saved = save(i, second, line, entry((box, 9), partial='1000'))
+    saved['count'] = complete_front_zero(i, saved['count'])
     comparison = i.counts.comparisons(i.tokens['owner'], second['id'])['items'][0]
     assert comparison['quantity'] == '10000' and comparison['difference'] == '0'
     post(i, saved['count'])
@@ -145,9 +148,11 @@ def test_package_measurements_reject_ambiguous_or_invalid_observations(value):
 
 
 def test_package_partial_conversion_is_exact_and_legacy_measurements_remain_readable():
-    quantity, _ = measurement({'mode': 'packages', 'packages': [{'packageId': 'bag', 'count': 3}],
+    quantity, _, quantity_kg = measurement({'mode': 'packages', 'packages': [{'packageId': 'bag', 'count': 3}],
         'partialAmount': '0.000001', 'partialUnit': 'g'}, {'base_unit': 'kg', 'packages': [{'id': 'bag', 'amount': '2.5', 'active': True}]})
     assert quantity == Decimal('7.500000001')
-    quantity, _ = measurement({'mode': 'containers', 'fullContainers': 2, 'partialAmount': '1250', 'partialUnit': 'g'},
+    assert quantity_kg is None
+    quantity, _, quantity_kg = measurement({'mode': 'containers', 'fullContainers': 2, 'partialAmount': '1250', 'partialUnit': 'g'},
         {'base_unit': 'kg', 'container_amount': Decimal('6'), 'packages': []})
     assert quantity == Decimal('13.25')
+    assert quantity_kg is None

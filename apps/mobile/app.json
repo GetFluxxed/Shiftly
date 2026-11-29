@@ -1,7 +1,9 @@
 {
   "expo": {
     "name": "Shiftly",
-    "slug": "shiftly-mobile",
+    "slug": "shiftly",
+    "owner": "shiftli",
+    "extra": {"eas": {"projectId": "45196ced-c6a8-485e-a668-9335cf2ae0b9"}},
     "version": "0.1.0",
     "scheme": "shiftly",
     "platforms": ["ios", "android"],

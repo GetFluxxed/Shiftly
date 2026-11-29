@@ -17,6 +17,16 @@ async def stock(request: Request, context: AppContext = Depends(get_app_context)
                           query=request.query_params.get('q',''),after=request.query_params.get('after'),shelf=request.query_params.get('shelf',''))
 
 
+@router.get('/stock/reset-preview')
+async def reset_preview(request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.reset_preview)
+
+
+@router.post('/stock/reset')
+async def reset_stock(request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.reset_stock)
+
+
 @router.get('/stock/{product_id}')
 async def stock_detail(product_id: str, request: Request, context: AppContext = Depends(get_app_context)):
     return await dispatch(request,context,context.services.counts.stock_detail,product_id,after=request.query_params.get('after'))
@@ -56,9 +66,19 @@ async def comparison(count_id: str, request: Request, context: AppContext = Depe
     return await dispatch(request,context,context.services.counts.comparisons,count_id,query=request.query_params.get('q',''),after=request.query_params.get('after'))
 
 
+@router.post('/counts/{count_id}/lines/{line_id}/assign-shelf')
+async def assign_shelf(count_id: str, line_id: str, request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.assign_shelf,count_id,line_id)
+
+
 @router.post('/counts/{count_id}/include-catalog')
 async def include_catalog(count_id: str, request: Request, context: AppContext = Depends(get_app_context)):
     return await dispatch(request,context,context.services.counts.include_catalog,count_id)
+
+
+@router.post('/counts/{count_id}/enable-two-pass')
+async def enable_two_pass(count_id: str, request: Request, context: AppContext = Depends(get_app_context)):
+    return await dispatch(request,context,context.services.counts.enable_two_pass,count_id)
 
 
 @router.post('/counts/{count_id}/{action}')

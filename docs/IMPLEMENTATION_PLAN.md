@@ -1,6 +1,6 @@
 # Shiftly implementation plan
 
-Updated 2026-10-25. This plan separates source implementation from release
+Updated 2026-11-29. This plan separates source implementation from release
 evidence. An item marked **implemented** exists in this checkout. Local/CI,
 physical-device, and hosted verification are recorded independently; none implies
 another.
@@ -34,15 +34,78 @@ recorded below. Each column is separate evidence; one never implies another.
 | Individual accounts, invitations, store scope | Yes | 2026-09-24 | Yes | Owner's iPhone via Expo Go confirmed sign-in and account flows, 2026-09-24 | Browser flows: unverified (see note) | No |
 | Native team/owner administration, Store hub | Yes | 2026-09-26 | Yes | iPhone feedback fixed 2026-09-26; re-check after fix not recorded | No | No |
 | Shift reports, briefings, Heads Up (native) | Yes | 2026-09-29 | Yes | Not recorded | No | No |
+| Compact Reports controls and report/forecast sheets | Yes | 2026-10-31: type checks, mobile unit tests, rendered draft/send/return journeys and iOS/Android exports | Not yet verified | Pending | No | No |
 | Weekly Overview | Browser only | 2026-09-21 (both transports) | Yes | n/a | Unverified | No |
 | Catalog, shelves, container amounts | Yes | 2026-09-30 | Yes | Not recorded | No | No |
 | Barcode scan-to-catalog | Yes | 2026-10-01 | Yes | iPhone label failures reported 2026-09-30; fixes not yet re-tested on device | No | No |
 | Packages, pounds labels, item combining, unit correction | Yes | 2026-10-02 | Yes | Not recorded | No | No |
 | Reviewed whole-store counts, stock and movements | Yes | 2026-09-29 | Yes | Not recorded | No | No |
+| Back-stock/front-partials counting and explicit draft upgrade | Legacy compatibility; superseded as the default on 2026-11-01 | 2026-10-31: type checks, 241 mobile tests, 331 inventory regressions, 23 rendered cases, final Front-entry/adoption checks, iOS/Android exports and isolated upgrade/restore rehearsals | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Draft catalog refresh and accessible count cancellation | Yes (current checkout) | 2026-10-31: type checks, mobile unit suite, 346 inventory regressions plus final scope-race case, three rendered refresh/add/cancel journeys, iOS/Android exports, isolated 031→032 upgrade and restore | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Inline count-entry amount editing | Yes (current checkout) | 2026-10-31: type checks, mobile unit suite, ten targeted rendered cases covering saved-reference preservation, draft retention, retry and stale-reference protection; 320px layout inspection and iOS/Android exports | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Weighted item equivalents and first shelf assignment during counts | Yes (current checkout) | 2026-10-31: type checks, 262 mobile tests, inventory regressions and targeted fixes, seven rendered conversion/edit/assignment/recovery cases, 320px layout inspection, iOS/Android exports, isolated 032→034 upgrade and independent backup restore | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Review search matches the count workspace | Yes (current checkout) | 2026-11-01: type checks and focused rendered name/SKU filtering, clear, pagination reset and search restoration journey | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Unified count list with up to three additive amounts | Yes (current checkout) | 2026-11-01: type checks, 276 mobile tests, additive and compatibility service checks, rendered save/reopen/draft-restoration/review/post journey at 320px and 390px plus eleven existing count/catalog/navigation journeys, iOS/Android exports | Not yet verified | Pending | Local Expo Go preview only; hosted pending | No |
+| Stacked Container/Units/KG entry and compact Review toolbar/list | Yes (current checkout) | 2026-11-01: type checks, 74 focused mobile checks, 10 additive service cases, 15 rendered count/review/navigation journeys including 320/390px layouts and in-count reference changes; iOS/Android exports | Not yet verified | Pending | Healthy local Expo Go preview; hosted pending | No |
 | Recipes and production (1.01 allowance, reversal) | Yes | 2026-09-29 | Yes | Not recorded | No | No |
 | Store production reports and advisory forecast | Yes | 2026-10-01 (fake provider only) | Yes | Not recorded | No | No |
 | Native workspace restoration | Yes | 2026-09-29 | Yes | Not recorded | No | No |
+| Contextual native route returns and Back controls | Yes | 2026-10-29: unit and real-router fixture journeys | Not yet verified | Android hardware/iOS gesture re-check pending | No | No |
+| Temporary owner stock reset | Yes | 2026-10-29: role/scope, concurrency, history, rendered confirmation/retry, native exports, 029→030 upgrade and archive restore | Not yet verified | Pending | Local Expo Go only; hosted pending | No |
 | Shelf-photo proposals, invoice receiving, offline posting, scale capture | No | — | — | — | — | — |
+| Personal daily manager walkthrough | Yes | 2026-11-28: service/API and native→API checks, TypeScript, native units and rendered phone/tablet journeys; independent Opening/Midday/Closing completion, period-scoped notes/restoration, date-grouped reports and bounded pagination. Fresh/036→037 migration checks plus local backup/restore rehearsal preserved all existing values across 52 tables and 8 sequences; local API health and iOS bundle verified | Not yet verified | Pending | Local Expo Go only; hosted pending | No |
+
+**Checklist recovery verification.** The local demo was backed up and restored
+into a separate disposable database before migration 035. All existing rows across
+50 tables and all eight sequences matched before and after the rehearsed upgrade;
+the local upgrade preserved the same records. API health and the Expo iOS bundle
+were verified after restart. Before migration 036, a second private backup was
+restored and verified across 52 tables and eight sequences; all original column
+values and sequences were preserved through the rehearsal and local upgrade.
+Completion/report API, native contract, type and rendered tests passed, including
+retry idempotency, store boundaries, frozen notes and the existing Shift/Production
+report journeys. Before migration 037, another independent restore and upgrade
+rehearsal verified all original values across 52 tables and eight sequences; the
+local upgrade preserved earlier walkthroughs, reports and replay history.
+Opening/Midday/Closing API and native-to-API checks, day-grouped inbox journeys
+and phone/tablet layouts passed. Physical-device and hosted acceptance remain pending.
+
+**Two-pass count verification.** Upgrade and restore were rehearsed on isolated
+copies of the current demo. Draft adoption preserved all 77 existing line IDs,
+versions and measurements, including five saved entries, and added 77 uncounted
+Front entries. Live draft adoption remains explicit and requires queued entries
+to sync first. Migration 031 was then applied to the backed-up local demo;
+all original inventory values were preserved and its existing draft remained
+single-pass. The updated local API health and Expo iOS bundle were verified.
+This evidence does not establish device or hosted verification.
+
+**Draft catalog recovery.** Migration 032 preserved every existing value across
+49 tables in the isolated upgrade/restore rehearsal. Reconciliation on the copy
+retained all 154 original lines and seven saved observations while updating the
+uncounted Caramellatte reference to 1.5 kg. The backed-up local demo then received
+032 without changing its count or stock values; API health and the updated Expo
+bundle were verified. Existing drafts reconcile when reopened after pending
+entries sync. The app preserves original references for already-counted products.
+
+**Weighted items and first shelf assignment.** The isolated 032→034 upgrade
+preserved every pre-existing value across 49 tables, and an independent restoration
+matched the backup. Migrations 033 and 034 were then applied to the backed-up local
+demo. All existing values across its 19 inventory tables remained unchanged,
+including the active count's 160 lines and 38 saved observations. Local API health
+and Expo availability were checked after the update. Rendered checks cover
+fractional equivalents, grams/kilograms editor roundtrips, first-weight attachment,
+frozen saved references, offline packages with weighed partials, shelf assignment,
+and uncertain-response recovery. Physical-device and hosted verification remain
+pending.
+
+**Unified additive counts.** New starts use the existing single workflow and
+JSONB measurements, so no schema migration or stock reset was needed. One saved
+amount completes a location; extra amounts are optional. The local preview API
+was restarted after a fresh backup, with health and Expo availability verified.
+The owner closed the previous two-pass draft through the authenticated app flow;
+its cancelled state was independently confirmed. It remains in history. The stacked Container/Units/KG refinement is also loaded in the local preview after
+a fresh backup. Finalized legacy counts now open comparison directly from their
+entry list. New physical-device acceptance and hosted verification remain pending.
 
 **Deployment note.** The most recent owner-reported hosted setup (recorded
 2026-10-21, not independently re-verified) is the legacy browser runtime on a free
@@ -191,6 +254,7 @@ These are unresolved. Documentation does not decide them.
 | FastAPI/service foundation | Implemented | exact-revision hosted cutover, supervision and rollback |
 | Individual accounts/invitations | Implemented; shared/public login retired | production ownership mapping and hosted enrollment rehearsal |
 | Native reports, Heads Up, team/owner | Implemented | supported-device and signed-build acceptance |
+| Personal daily manager walkthrough | Implemented: personal store/day/walkthrough drafts and independent Opening/Midday/Closing completion; date-grouped immutable snapshots in Reports → Checklists, with store-scoped manager/owner report access, optimistic saves and idempotent retries; no inventory effects or offline queue | native device, exact-revision CI and hosted migration/recovery and acceptance |
 | Time Tracking device demo | Implemented: named crew, shift history, compact roster, independent 3:30 / 5:30 timers and modal-only 10 / 30 minute break countdowns; local model/rendered checks and native exports passed | owner accepted compact layout in Expo Go; break device acceptance, account linking, push delivery and operational use remain pending |
 | Business catalog and store shelves | Implemented | pilot data review |
 | Packages and barcode capture | Implemented | physical camera/permission/zoom/torch matrix |

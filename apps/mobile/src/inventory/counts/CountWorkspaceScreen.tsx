@@ -1,20 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Body, Button, Loading, Notice, Screen } from '@/src/ui/components';
-import { Text, useFontsReady } from '@/src/ui/Typography';
+import { Text } from '@/src/ui/Typography';
 import { colors, fonts } from '@/src/ui/theme';
 import { useRememberedState } from '@/src/restoration/WorkspaceProvider';
 import { validId } from '../api';
 import { LoadError, Pages, useInventoryNavigation } from '../shared';
 import { countRouteParams, useCounts } from './shared';
-import { quantityLabel } from './measurements';
+import { quantityLabel, weightedQuantityLabel } from './measurements';
 import type { Count, CountLine } from './api';
 import { useOfflineCount } from './OfflineCountsProvider';
 import { CountSyncControl } from './CountSyncControl';
 import { CountEntrySheet } from './CountEntrySheet';
 import { CountShelfPicker, type CountShelfChoice } from './CountShelfPicker';
+import { usePageBack } from '@/src/navigation/usePageBack';
+import { CountOptions } from './CountOptions';
+import { CountProductSearch } from './CountProductSearch';
 
 const countStates = { draft: 'Draft', review: 'Awaiting approval', posted: 'Finalized', cancelled: 'Cancelled' } as const;
 
@@ -29,51 +32,62 @@ export function CountWorkspaceScreen({ id, returnTo, offlineMode = false, onOffl
   const allowed = !!actor?.capabilities.includes('inventory.view') && validId(id);
   useEffect(() => { if (allowed) void controller.open(id).catch(() => undefined); }, [controller, id, allowed]);
   const count = offline.count?.id === id && offline.count.storeId === actor?.storeId ? offline.count : null;
+  const [phase, setPhase] = useRememberedState<'back' | 'front'>(`inventory.count.${id}.phase`, 'back');
   const storeName = stores.find(store => store.storeId === actor?.storeId)?.storeName || 'Current store';
   const backTo = { pathname: '/counts', params: countRouteParams(returnTo) } as const;
+  const back = () => {
+    if (offlineMode) void retry();
+    else nav.back(backTo);
+  };
+  usePageBack(back);
   const pending = offline.pendingLineIds.length > 0;
-  const reviewDisabled = status !== 'ready' || pending || offline.syncing || offline.status !== 'ready'
-    || !!offline.error || !!count?.catalogProductsAvailable || !!(count && count.totalLines > offline.lines.length);
+  const reviewDisabled = status !== 'ready' || pending || offline.syncing || offline.adopting || offline.status !== 'ready'
+    || !!offline.error || !!count?.catalogProductsAvailable || !!count?.catalogRefreshAvailable || !!(count && count.totalLines > offline.lines.length);
   const review = () => {
     if (reviewDisabled) return;
     nav.open({ pathname: '/counts/[countId]/review', params: { countId: id, ...countRouteParams(returnTo) } });
   };
   const remaining = count ? count.totalProducts - count.countedProducts : 0;
+  const backComplete = !!count && count.workflow === 'back_front' && count.backTotalLines > 0 && count.backCountedLines === count.backTotalLines;
+  const advanceToFront = count?.state === 'draft' && count.workflow === 'back_front' && phase === 'back';
   return <Screen title="Count" compact header={<View style={styles.header}>
     <View style={styles.headerTop}>
       <Pressable accessibilityRole="button" accessibilityLabel={offlineMode ? 'Reconnect to Shiftly' : nav.parent(backTo).label}
-        onPress={() => { if (offlineMode) void retry(); else nav.back(backTo); }} style={styles.back}>
+        onPress={back} style={styles.back}>
         <Ionicons name={offlineMode ? 'refresh-outline' : 'arrow-back'} size={20} color={colors.primary} />
         <Text style={styles.backLabel}>{offlineMode ? 'Reconnect' : 'Back'}</Text>
       </Pressable>
       {onOfflineScans ? <Button title="Saved scans" variant="quiet" icon="barcode-outline" onPress={onOfflineScans} /> : null}
+      {count ? <CountOptions countId={id} returnTo={returnTo} compact /> : null}
       {count && (count.state === 'draft' || pending || offline.error) ? <CountSyncControl /> : count ? <Text style={styles.muted}>{countStates[count.state]}</Text> : null}
     </View>
     <Text accessibilityRole="header" style={styles.title}>Count</Text>
     <Text style={styles.muted}>{storeName}{count ? ` · ${count.businessDate}` : ''}</Text>
   </View>} footer={count ? <View style={[styles.footerSurface, { paddingBottom: footerInset }]}><View style={styles.footer}>
-    <View style={styles.footerStatus}><Text style={styles.remaining}>{remaining ? `${remaining} left to count` : 'All products counted'}</Text></View>
-    <Pressable accessibilityRole="button" accessibilityLabel={count.state === 'posted' ? 'View count comparison' : 'Review count'}
-      accessibilityState={{ disabled: reviewDisabled }} disabled={reviewDisabled}
-      onPress={review} style={({ pressed }) => [styles.review, (pressed || reviewDisabled) && styles.pressed]}>
-      <Text style={styles.reviewText}>{count.state === 'posted' ? 'Compare' : 'Review'}</Text>
+    <View style={styles.footerStatus}><Text style={styles.remaining}>{advanceToFront
+      ? `${Math.max(0, count.backTotalLines - count.backCountedLines)} back entries left`
+      : remaining ? `${remaining} ${remaining === 1 ? 'product' : 'products'} incomplete` : 'All products counted'}</Text></View>
+    <Pressable accessibilityRole="button" accessibilityLabel={advanceToFront ? 'Continue to front partials' : count.state === 'posted' ? 'View count comparison' : 'Review count'}
+      accessibilityState={{ disabled: advanceToFront ? !backComplete : reviewDisabled }} disabled={advanceToFront ? !backComplete : reviewDisabled}
+      onPress={advanceToFront ? () => setPhase('front') : review}
+      style={({ pressed }) => [styles.review, (pressed || (advanceToFront ? !backComplete : reviewDisabled)) && styles.pressed]}>
+      <Text style={styles.reviewText}>{advanceToFront ? 'Continue to front' : count.state === 'posted' ? 'Compare' : 'Review'}</Text>
       <Ionicons name="arrow-forward" size={18} color={colors.onPrimary} />
     </Pressable>
   </View></View> : null}>
     {!allowed ? <Notice message="Your account does not have access to this count." kind="error" />
        : !count && offline.error ? <>
         <LoadError error={offline.error} refresh={() => controller.open(id)} />
-        {offline.count && pending ? <Button title="Open saved count" onPress={() => nav.open({ pathname: '/counts/[countId]', params: { countId: offline.count!.id } })} /> : null}
+        {offline.count && pending ? <Button title="Open saved count" onPress={() => nav.open({ pathname: '/counts/[countId]', params: { countId: offline.count!.id, ...countRouteParams(returnTo) } })} /> : null}
       </>
         : !count || offline.status === 'loading' ? <Loading label="Preparing count on this device…" />
-          : <CountWorkspace count={count} />}
+          : <CountWorkspace count={count} phase={phase} setPhase={setPhase} />}
   </Screen>;
 }
 
-function CountWorkspace({ count }: { count: Count }) {
+function CountWorkspace({ count, phase, setPhase }: { count: Count; phase: 'back' | 'front'; setPhase: (phase: 'back' | 'front') => void }) {
   const { canCount } = useCounts();
   const offline = useOfflineCount();
-  const fontsReady = useFontsReady();
   const [filters, setFilters] = useRememberedState(`inventory.count.${count.id}.compactFilters`, {
     query: '', cursor: '', shelf: { id: '', name: 'All shelves' } as CountShelfChoice, missing: count.state === 'draft',
   });
@@ -83,43 +97,49 @@ function CountWorkspace({ count }: { count: Count }) {
     const timer = setTimeout(() => setQuery(filters.query.trim()), 250);
     return () => clearTimeout(timer);
   }, [filters.query]);
+  useEffect(() => { setFilters(value => value.cursor ? { ...value, cursor: '' } : value); }, [phase, setFilters]);
   const { cursor, shelf, missing } = filters;
-  const choices = [...new Map(offline.lines.filter(line => line.shelfId).map(line => [line.shelfId!, { id: line.shelfId!, name: line.shelfName }])).values()]
+  const activeArea = count.workflow === 'back_front' ? phase : 'single';
+  const phaseLines = offline.lines.filter(line => line.area === activeArea);
+  const choices = [...new Map(phaseLines.filter(line => line.shelfId).map(line => [line.shelfId!, { id: line.shelfId!, name: line.shelfName }])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
-  const matching = offline.lines.filter(line => (!missing || line.quantity === null)
-    && (!shelf.id || (shelf.id === 'unassigned' ? line.shelfId === null : line.shelfId === shelf.id))
+  const matching = phaseLines.filter(line => (!missing || line.quantity === null)
+    && (activeArea === 'front' || !shelf.id || (shelf.id === 'unassigned' ? line.shelfId === null : line.shelfId === shelf.id))
     && (!query || `${line.name} ${line.sku}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const offset = /^\d+$/.test(cursor) ? Number(cursor) : 0;
   const items = matching.slice(offset, offset + 40);
-  const selectedLine = offline.lines.find(line => line.id === selected);
+  const selectedLine = phaseLines.find(line => line.id === selected);
+  const phaseTotal = activeArea === 'back' ? count.backTotalLines : activeArea === 'front' ? count.frontTotalLines : count.totalProducts;
+  const phaseCounted = activeArea === 'back' ? count.backCountedLines : activeArea === 'front' ? count.frontCountedLines : count.countedProducts;
+  const phaseLabel = activeArea === 'back' ? 'back' : activeArea === 'front' ? 'front' : 'counted';
   const save = () => { setSelected(null); void offline.controller.sync().catch(() => undefined); };
   const chooseShelf = (choice: CountShelfChoice) => setFilters(value => ({ ...value, shelf: choice, cursor: '' }));
   return <View style={styles.workspace}>
+    {count.workflow === 'back_front' ? <View style={styles.filters}>
+      {([{ value: 'back', label: 'Back stock' }, { value: 'front', label: 'Front partials' }] as const).map(option =>
+        <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: phase === option.value, disabled: selected !== null }} disabled={selected !== null}
+          onPress={() => setPhase(option.value)}
+          style={({ pressed }) => [styles.filter, phase === option.value && styles.filterSelected, pressed && styles.pressed]}>
+          <Text style={[styles.filterLabel, phase === option.value && styles.selectedLabel]}>{option.label}</Text>
+        </Pressable>)}
+    </View> : null}
     <View style={styles.context}>
-      <CountShelfPicker value={shelf} onChange={chooseShelf} choices={choices} />
-      <Text accessibilityLabel={`${count.countedProducts} of ${count.totalProducts} products counted`} style={styles.progressLabel}>
-        {count.countedProducts}/{count.totalProducts} counted
+      {activeArea !== 'front' ? <CountShelfPicker value={shelf} onChange={chooseShelf} choices={choices} /> : <Text style={styles.muted}>One front entry per product</Text>}
+      <Text accessibilityLabel={`${phaseCounted} of ${phaseTotal} ${phaseLabel} entries counted`} style={styles.progressLabel}>
+        {phaseCounted}/{phaseTotal} {phaseLabel}
       </Text>
     </View>
     <View accessibilityRole="progressbar" accessibilityLabel="Products counted"
-      accessibilityValue={{ min: 0, max: count.totalProducts, now: count.countedProducts }} style={styles.track}>
-      <View style={[styles.progress, { width: `${count.totalProducts ? count.countedProducts / count.totalProducts * 100 : 0}%` }]} />
+      accessibilityValue={{ min: 0, max: phaseTotal, now: phaseCounted }} style={styles.track}>
+      <View style={[styles.progress, { width: `${phaseTotal ? phaseCounted / phaseTotal * 100 : 0}%` }]} />
     </View>
-    {count.configurationChanged ? <Notice message={count.catalogProductsAvailable
-      ? 'Connect to include the remaining catalog products.'
+    {count.configurationChanged ? <Notice message={count.catalogProductsAvailable || count.catalogRefreshAvailable
+      ? 'Connect to update this count with the latest catalog details.'
       : 'Products or shelves changed. An approver must restart this count before stock can be updated.'} kind="error" /> : null}
-    <View style={styles.search}>
-      <Ionicons name="search-outline" size={20} color={colors.muted} accessible={false} />
-      <TextInput accessibilityLabel="Find a product" placeholder="Find a product" placeholderTextColor={colors.muted}
-        selectionColor={colors.accentStrong} value={filters.query} maxLength={160} autoCorrect={false} returnKeyType="search"
-        onChangeText={query => setFilters(value => ({ ...value, query, cursor: '' }))}
-        onSubmitEditing={() => setQuery(filters.query.trim())}
-        style={[styles.searchInput, { fontFamily: fontsReady ? fonts.body : undefined }]} />
-      {filters.query ? <Pressable accessibilityRole="button" accessibilityLabel="Clear product search"
-        onPress={() => { setQuery(''); setFilters(value => ({ ...value, query: '', cursor: '' })); }} style={styles.clear}>
-        <Ionicons name="close-circle-outline" size={20} color={colors.muted} />
-      </Pressable> : null}
-    </View>
+    <CountProductSearch value={filters.query}
+      onChange={query => setFilters(value => ({ ...value, query, cursor: '' }))}
+      onSubmit={() => setQuery(filters.query.trim())}
+      onClear={() => { setQuery(''); setFilters(value => ({ ...value, query: '', cursor: '' })); }} />
     <View style={styles.filters}>
       {[{ label: 'All', missing: false }, { label: 'Not counted', missing: true }].map(option =>
         <Pressable key={option.label} accessibilityRole="button" accessibilityLabel={option.label}
@@ -156,7 +176,7 @@ function CountRow({ line, showShelf, editable, onPress }: { line: CountLine; sho
       {showShelf || packageLabel ? <Text style={styles.productMeta}>{showShelf ? line.shelfName : packageLabel}</Text> : null}
     </View>
     <View style={styles.amount}>
-      <Text style={[styles.quantity, line.quantity === null && styles.muted]}>{line.quantity === null ? 'Not counted' : quantityLabel(line.quantity, line.baseUnit)}</Text>
+      <View><Text style={[styles.quantity, line.quantity === null && styles.muted]}>{line.quantity === null ? 'Not counted' : weightedQuantityLabel(line.quantity, line.quantityKg, line)}</Text>{line.weightPerEachKg && line.quantity !== null ? <Text style={styles.muted}>≈ {quantityLabel(line.quantity, 'each')}</Text> : null}</View>
       <Ionicons name={line.quantity === null ? 'chevron-forward' : 'checkmark'} size={16}
         color={line.quantity === null ? colors.muted : colors.success} accessible={false} />
     </View>
@@ -170,8 +190,6 @@ const styles = StyleSheet.create({
   workspace: { gap: 8 }, context: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   progressLabel: { color: colors.muted, fontSize: 13, flexShrink: 0, fontVariant: ['tabular-nums'] },
   track: { height: 4, borderRadius: 2, backgroundColor: colors.soft, overflow: 'hidden', marginBottom: 8 }, progress: { height: 4, backgroundColor: colors.primary },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderWidth: 1, borderColor: colors.controlLine, backgroundColor: colors.card, borderRadius: 12 },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 46, fontSize: 16, color: colors.ink, paddingVertical: 10, paddingRight: 12 }, clear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   filters: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }, filter: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, justifyContent: 'center' },
   filterSelected: { backgroundColor: colors.soft }, filterLabel: { fontSize: 14, color: colors.muted }, selectedLabel: { color: colors.ink, fontWeight: '600' },
   row: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.line, paddingVertical: 10, paddingHorizontal: 2 },
